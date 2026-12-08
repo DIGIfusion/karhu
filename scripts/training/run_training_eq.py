@@ -49,8 +49,10 @@ def main():
     parser = argparse.ArgumentParser(description="Train a CNN model")
     parser.add_argument("-e", "--epochs", type=int, help="Number of epochs for training")
     parser.add_argument("-m", "--model", type=str, help="ML model")
+    parser.add_argument("-k", "--karhu_path", type=str, help="Path to the KARHU model")
     # parser.add_argument("--dataset_dir", type=str, required=True, help="Path to the training dataset directory",)
     parser.add_argument("--db_dirs", type=str, nargs="+", required=True, help="Paths to the database directories",)
+    
     # Optional arguments for second dataset mix
     parser.add_argument("--seed", type=int, default=42, help="Random seed.",)
     parser.add_argument("--lr", type=float, default=0.001, help="Learning rate.",)
@@ -63,7 +65,7 @@ def main():
     logger.info(get_args_description(args))
 
     # New setup
-    karhu_model_dir = "/scratch/project_2009007/ambrunc/dev_karhu/karhu/models/model_20261208_105217"
+    karhu_model_dir = args.karhu_path
     # eq_model_config = {
     #     "conv_input_sizes": (64, 64, 64, 128),
     #     "scalar_inputs": 6,
