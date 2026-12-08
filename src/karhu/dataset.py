@@ -301,6 +301,14 @@ def setup_dataset(
         for name, data in features.items()
     }
 
+    # Log-transform before computing scaling params so that gamma's
+    # min/max refer to the transformed values that are actually scaled.
+    dataset = KarhuDataset(features)
+    if log_transformation_c is not None:
+        logger.debug(f"Log transforming gamma. C={log_transformation_c}.")
+        dataset.transform_labels(c=log_transformation_c)
+        features = dataset.features
+
     # --- Safe scaling params (no NaNs now) ---
     if scaling_params is None:
         scaling_params = {
@@ -315,12 +323,9 @@ def setup_dataset(
         "n_removed_nan_samples": n_removed,
     }
 
-    dataset = KarhuDataset(features)
     dataset.set_scaling_params(scaling_params)
     if log_transformation_c is not None:
-        logger.debug(f"Log transforming gamma. C={log_transformation_c}.")
         data_config["log_transformation_c"] = log_transformation_c
-        dataset.transform_labels(c=log_transformation_c)
     dataset.scale_data()
     return dataset, data_config
 

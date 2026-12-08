@@ -1,3 +1,4 @@
+import logging
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
@@ -338,7 +339,6 @@ def plot_pred_vs_true(y_test, y_pred, y_pred_std=None, ax=None, filename=None):
             Predictive std (ensemble uncertainty).
         filename (str): Filename to save the plot.
     """
-    print("DEBUG:", y_test.shape, y_pred.shape)
     y_test = np.asarray(y_test).squeeze()
     y_pred = np.asarray(y_pred).squeeze()
 
@@ -354,6 +354,11 @@ def plot_pred_vs_true(y_test, y_pred, y_pred_std=None, ax=None, filename=None):
         y_true=y_test[y_low_gamma_idx], y_pred=y_pred[y_low_gamma_idx])
     metrics_high = get_regression_scores(
         y_true=y_test[y_high_gamma_idx], y_pred=y_pred[y_high_gamma_idx])
+
+    logging.getLogger(__name__).info(
+        "low_gamma(<=0.1) r2: %.5f mae: %.5f | high_gamma r2: %.5f mae: %.5f",
+        metrics_low["r2"], metrics_low["mae"],
+        metrics_high["r2"], metrics_high["mae"])
 
     if ax is None:
         fig, ax = plt.subplots(1, 1, figsize=(5, 4))

@@ -251,5 +251,5 @@ def save_config(save_dir, config):
 
 if __name__ == "__main__":
     os.makedirs(SAVE_DIR, exist_ok=False)
-    setup_logger(os.path.join(SAVE_DIR, "training.log"))
+    setup_logger(os.path.join(SAVE_DIR, "training.log"), "DEBUG")
     main()

@@ -26,7 +26,8 @@ from karhu import (
 # Constants
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-SAVE_NAME = f"model_{datetime.now():%Y%m%d_%H%M%S}"
+SAVE_NAME = (f"model_{datetime.now():%Y%m%d_%H%M%S}"
+             + os.environ.get("KARHU_RUN_TAG", ""))
 SAVE_DIR = os.path.join(SCRIPT_DIR, "../../models", SAVE_NAME)
 
 
@@ -88,6 +89,8 @@ def main():
         "conv_dropout": 0.0,
         "fc_dropout": 0.1,
     }
+    torch.manual_seed(args.seed)
+    np.random.seed(args.seed)
     model = GMaxPredictor(model_config)
     epochs = args.epochs
     optimizer = optim.Adam(model.parameters(), lr=args.lr)
@@ -131,7 +134,7 @@ def main():
     logger.info("Test samples (%d%%): %d", int(test_ratio * 100), len(test_data),)
 
     train_loader = DataLoader(train_data, batch_size=args.batch_size, shuffle=True)
-    val_loader = DataLoader(val_data, batch_size=args.batch_size, shuffle=True)
+    val_loader = DataLoader(val_data,     batch_size=args.batch_size, shuffle=False)
     test_loader = DataLoader(test_data, batch_size=len(test_data), shuffle=False)
 
     # Train model
