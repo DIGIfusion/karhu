@@ -1,6 +1,7 @@
 """
 EarlyStopping class for PyTorch
 """
+import copy
 import logging
 logger = logging.getLogger(__name__)
 
@@ -44,21 +45,18 @@ class EarlyStopping:
     def __call__(self, val_loss, model, epoch=None):
         score = val_loss
 
-        if self.best_score is None:
+        if self.best_score is None or score < self.best_score - self.delta:
             self.best_score = score
-            self.best_model_state = model.state_dict()
-        elif score > self.best_score + self.delta:
+            self.best_model_state = copy.deepcopy(model.state_dict())
+            self.best_model_epoch = epoch
+            self.counter = 0
+            logger.debug(f"New best score found: {self.best_score:.6f}")
+        else:
             self.counter += 1
             if self.counter >= self.patience:
                 logger.info(
                     f"Early stopping due to patience {self.patience} being met. The model has not improved since epoch {self.best_model_epoch}.")
                 self.early_stop = True
-        else:
-            self.best_score = score
-            self.best_model_state = model.state_dict()
-            self.best_model_epoch = epoch
-            self.counter = 0
-            logger.debug(f"New best score found: {self.best_score:.6f}")
 
     def load_best_model(self, model):
         logger.info(f"Loading best model from epoch: {self.best_model_epoch}")
