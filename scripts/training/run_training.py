@@ -17,10 +17,9 @@ from torch.utils.data import DataLoader
 
 from karhu import setup_logger
 from karhu.gmax import (
-    GMaxPredictor,
-    train_model, test_model, split_dataset,)
+    GMaxPredictor, train_model, test_model,)
 from karhu import (
-    setup_dataset,
+    setup_dataset, split_dataset,
     plot_losses, plot_pred_vs_true, plot_confusion_matrix,
     get_regression_scores, get_classification_scores,)
 
@@ -45,7 +44,6 @@ def main():
     parser = argparse.ArgumentParser(description="Train a CNN model")
     parser.add_argument("-e", "--epochs", type=int, help="Number of epochs for training")
     parser.add_argument("-m", "--model", type=str, help="ML model")
-    # parser.add_argument("--dataset_dir", type=str, required=True, help="Path to the training dataset directory",)
     parser.add_argument(
         "--db_dirs",
         type=str,
@@ -60,20 +58,35 @@ def main():
     parser.add_argument("--batch_size", type=int, default=256, help="Size of batch (training and validation sets).",)
     parser.add_argument("--castor", action="store_true", help="Use CASTOR growth rate.")
     parser.add_argument("--c_logp1", type=float, default=None, help="Constant logp1_transformation_c")
+    parser.add_argument("--extra_test_dataset", type=str, required=False, default=None, help="Path to the test dataset directory",)
 
     args = parser.parse_args()
     logger.info(get_args_description(args))
 
     # New setup
+    # model_config = {
+    #     "conv_input_sizes": (64, 64, 64, 64, 128),
+    #     "scalar_inputs": 2,
+    #     "conv_kernel_sizes": (7, 5, 3),
+    #     "out_channels": 32,
+    #     "pool_kernel_size": 2,
+    #     "fc_hidden_dims": (256, 256, 128, 128),
+    #     "conv_dropout": 0.1,
+    #     "fc_dropout": 0.2,
+    # }
     model_config = {
-        "conv_input_sizes": (64, 64, 64, 128),
+        "n_profile_channels": 4,
+        "profile_size": 64,
+        "shape_size": 128,
         "scalar_inputs": 2,
         "conv_kernel_sizes": (7, 5, 3),
-        "out_channels": 32,
+        # "conv_kernel_sizes": (21, 15, 7),
+        "profile_out_channels": 64,
+        "shape_out_channels": 32,
         "pool_kernel_size": 2,
-        "fc_hidden_dims": (256, 256, 128, 128),
-        "conv_dropout": 0.1,
-        "fc_dropout": 0.2,
+        "fc_hidden_dims": (128, 128, 64),
+        "conv_dropout": 0.0,
+        "fc_dropout": 0.1,
     }
     model = GMaxPredictor(model_config)
     epochs = args.epochs
@@ -85,8 +98,11 @@ def main():
 
     # Load dataset(s)
     dataset_mappings = {
+        "psi": "profiles/psi",
         "qs": "profiles/qs",
         "p": "profiles/p0",
+        "dp": "profiles/dp0",
+        "FdF": "profiles/FdF",
         "rbphi": "profiles/rbphi",
         "shape": "profiles/boundary_polar",
         "gamma": "scalars/max_gr_mishka",
@@ -123,7 +139,7 @@ def main():
         model, optimizer, model.loss_fn, train_loader, val_loader,
         dataset_mappings=dataset_mappings,
         epochs=epochs,
-        early_stopping=False,
+        early_stopping=True,
         early_stopping_min_delta=0.00001,
         early_stopping_patience=20
     )
@@ -170,6 +186,50 @@ def main():
     plt.tight_layout()
     fig.savefig(filename)
     logger.info(f"Figure saved: {filename}")
+
+    # ======================== #
+    # EXTAR Test data set
+    # ======================== #
+    scaling_params = dataset.scaling_params
+    dataset = None  # Release memory
+    if args.extra_test_dataset is not None:
+        logger.info("Setting up EXTRA test dataset...")
+        extra_dataset, data_config = setup_dataset(
+            dir_paths=[args.extra_test_dataset],
+            dataset_mappings=dataset_mappings,
+            log_transformation_c=args.c_logp1,
+            scaling_params=scaling_params)
+
+        logger.info(f"Evaluating EXTRA test dataset {args.extra_test_dataset} ({len(extra_dataset)} samples).")
+
+        test_loader = DataLoader(
+            extra_dataset, batch_size=len(extra_dataset), shuffle=False)
+
+        y_test, y_pred = test_model(
+            model, test_loader, dataset=extra_dataset, device=DEVICE)
+
+        classification_metrics = get_classification_scores(
+            y_true=y_test, y_pred=y_pred, threshold=0.03)
+        for k, v in classification_metrics.items():
+            logger.info(f"{k}: {v:.5f}")
+
+        regression_metrics = get_regression_scores(y_test, y_pred)
+        for k, v in regression_metrics.items():
+            logger.info(f"{k}: {v:.5f}")
+
+        # Plot prediction results
+        filename = os.path.join(SAVE_DIR, "pred_vs_true_testset_EXTRA.png")
+        fig, axs = plt.subplots(1, 2, figsize=(9, 4))
+
+        plot_pred_vs_true(y_test, y_pred, ax=axs[0],)
+        plot_confusion_matrix(
+            ax=axs[1], y_true=y_test,
+            y_pred=y_pred, threshold=0.03)
+
+        plt.tight_layout()
+        fig.savefig(filename)
+        logger.info(f"Figure saved: {filename}")
+
     logger.info("Total runtime: %s", datetime.now() - start_time)
 
 

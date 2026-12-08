@@ -74,6 +74,7 @@ def main():
     # Load dataset
     # ---------------------------
     dataset_mappings = {
+        "psi": "profiles/psi",
         "qs": "profiles/qs",
         "p": "profiles/p0",
         "rbphi": "profiles/rbphi",

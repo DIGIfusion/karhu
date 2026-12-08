@@ -16,8 +16,9 @@ from torch import optim
 from torch.utils.data import DataLoader, random_split
 
 from karhu import setup_logger
-from karhu.gmax import (GMaxPredictor, setup_dataset, train_model, test_model)
+from karhu.gmax import (GMaxPredictor, train_model, test_model)
 from karhu import (
+    setup_dataset,
     plot_losses, get_regression_scores,
     plot_pred_vs_true, plot_confusion_matrix,
     get_classification_scores,
@@ -51,12 +52,13 @@ def main():
     parser.add_argument("--batch_size", type=int, default=256, help="Size of batch (training and validation sets).",)
     parser.add_argument("--model_name", type=str, default="KARHU-ensemble", help="Name of the model to MLFLOW.",)
     parser.add_argument("--training_split", type=float, default=0.7, help="Fraction of the data used in training vs validation.")
+    parser.add_argument("--c_logp1", type=float, default=None, help="Constant logp1_transformation_c")
 
     args = parser.parse_args()
 
     slurm_id = os.environ.get("SLURM_JOB_ID", "noslurm")
     SAVE_NAME = f"model_{slurm_id}_ens{args.ensemble_id}"
-    SAVE_DIR = os.path.join(SCRIPT_DIR, "../models", SAVE_NAME)
+    SAVE_DIR = os.path.join(SCRIPT_DIR, "../../models", SAVE_NAME)
     os.makedirs(SAVE_DIR, exist_ok=False)
 
     setup_logger(os.path.join(SAVE_DIR, "training.log"))
@@ -69,31 +71,48 @@ def main():
     logger.info(get_args_description(args))
 
     # Setup model configuration
+    # model_config = {
+    #     "conv_input_sizes": (64, 64, 64, 128),
+    #     "scalar_inputs": 2,
+    #     "conv_kernel_sizes": (7, 5, 3),
+    #     "out_channels": 16,
+    #     "pool_kernel_size": 2,
+    #     "fc_hidden_dims": (128, 64),
+    #     "conv_dropout": 0.1,
+    #     "fc_dropout": 0.2,
+    # }
     model_config = {
-        "conv_input_sizes": (64, 64, 64, 128),
+        "n_profile_channels": 4,
+        "profile_size": 64,
+        "shape_size": 128,
         "scalar_inputs": 2,
         "conv_kernel_sizes": (7, 5, 3),
-        "out_channels": 16,
+        # "conv_kernel_sizes": (21, 15, 7),
+        "profile_out_channels": 64,
+        "shape_out_channels": 32,
         "pool_kernel_size": 2,
-        "fc_hidden_dims": (128, 64),
-        "conv_dropout": 0.1,
-        "fc_dropout": 0.2,
+        "fc_hidden_dims": (128, 128, 64),
+        "conv_dropout": 0.0,
+        "fc_dropout": 0.1,
     }
 
     # Load data
     dataset_mappings = {
+        "psi": "profiles/psi",
         "qs": "profiles/qs",
         "p": "profiles/p0",
         "rbphi": "profiles/rbphi",
         "shape": "profiles/boundary_polar",
         "gamma": "scalars/max_gr_mishka",
-        # "beta_n": "scalars/betan",
-        "r_mag": "scalars/rmag",
-        "b_mag": "scalars/bmag",
+        "beta_n": "scalars/betan",
+        # "r_mag": "scalars/rmag",
+        # "b_mag": "scalars/bmag",
+        "eps": "scalars/eps"
     }
     dataset, data_config = setup_dataset(
         dir_paths=args.db_dirs,
-        dataset_mappings=dataset_mappings)
+        dataset_mappings=dataset_mappings,
+        log_transformation_c=args.c_logp1)
     config = data_config | model_config
     save_config(SAVE_DIR, config)
 
@@ -113,7 +132,6 @@ def main():
     )
 
     g_test = torch.Generator().manual_seed(args.seed)
-
     trainval_data, test_data = random_split(
         dataset, [n_trainval, n_test], generator=g_test)
 
@@ -161,7 +179,8 @@ def main():
         epochs=args.epochs,
         early_stopping=True,
         early_stopping_min_delta=1e-5,
-        early_stopping_patience=70
+        early_stopping_patience=70,
+        dataset_mappings=dataset_mappings
     )
 
     # Save member
@@ -190,12 +209,6 @@ def main():
     np.save(os.path.join(SAVE_DIR, "y_test.npy"), y_test)
     np.save(os.path.join(SAVE_DIR, "y_pred.npy"), y_pred)
 
-    metrics = get_regression_scores(y_test, y_pred)
-
-    logger.info(
-        f"Member {ens_id} metrics: "
-        + ", ".join(f"{k}={v:.4f}" for k, v in metrics.items())
-    )
     classification_metrics = get_classification_scores(
         y_true=y_test, y_pred=y_pred, threshold=0.03)
     for k, v in classification_metrics.items():

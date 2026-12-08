@@ -66,19 +66,34 @@ def main():
     epochs = args.epochs
 
     # Setup model configuration
+    # model_config = {
+    #     "conv_input_sizes": (64, 64, 64, 128),
+    #     "scalar_inputs": 2,
+    #     "conv_kernel_sizes": (7, 5, 3),
+    #     "out_channels": 32,
+    #     "pool_kernel_size": 2,
+    #     "fc_hidden_dims": (256, 128),
+    #     "conv_dropout": 0.1,
+    #     "fc_dropout": 0.2,
+    # }
     model_config = {
-        "conv_input_sizes": (64, 64, 64, 128),
+        "n_profile_channels": 4,
+        "profile_size": 64,
+        "shape_size": 128,
         "scalar_inputs": 2,
         "conv_kernel_sizes": (7, 5, 3),
-        "out_channels": 32,
+        # "conv_kernel_sizes": (21, 15, 7),
+        "profile_out_channels": 64,
+        "shape_out_channels": 32,
         "pool_kernel_size": 2,
-        "fc_hidden_dims": (256, 128),
-        "conv_dropout": 0.1,
-        "fc_dropout": 0.2,
+        "fc_hidden_dims": (128, 128, 64),
+        "conv_dropout": 0.0,
+        "fc_dropout": 0.1,
     }
 
     # Load data
     dataset_mappings = {
+        "psi": "profiles/psi",
         "qs": "profiles/qs",
         "p": "profiles/p0",
         "rbphi": "profiles/rbphi",
@@ -146,8 +161,10 @@ def main():
             generator=g_tv
         )
 
-        train_loader = DataLoader(train_data, batch_size=args.batch_size, shuffle=True)
-        val_loader = DataLoader(val_data, batch_size=args.batch_size, shuffle=False)
+        train_loader = DataLoader(
+            train_data, batch_size=args.batch_size, shuffle=True)
+        val_loader = DataLoader(
+            val_data, batch_size=args.batch_size, shuffle=False)
 
         # ======================== #
         # Train model

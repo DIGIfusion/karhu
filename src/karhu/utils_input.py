@@ -74,16 +74,17 @@ def scale_model_input(x, scaling_params):
     Returns:
         list: Scaled input features.
     """
-    p, qs, rbphi, vy, B_mag, R_mag = x
+    psi, p, qs, rbphi, vy, B_mag, R_mag = x
 
+    psi = scale_parameter(p, scaling_params["psi"])
     p = scale_parameter(p, scaling_params["p"])
     qs = scale_parameter(qs, scaling_params["qs"])
     rbphi = scale_parameter(rbphi, scaling_params["rbphi"])
     vy = scale_parameter(vy, scaling_params["shape"])
-    B_mag = scale_parameter(B_mag, scaling_params["b_mag"])
-    R_mag = scale_parameter(R_mag, scaling_params["r_mag"])
+    B_mag = scale_parameter(B_mag, scaling_params["eps"])
+    R_mag = scale_parameter(R_mag, scaling_params["beta_n"])
 
-    return [p, qs, rbphi, vy, B_mag, R_mag]
+    return [psi, p, qs, rbphi, vy, B_mag, R_mag]
 
 
 def scale_model_input_eq(x, scaling_params):
@@ -97,8 +98,9 @@ def scale_model_input_eq(x, scaling_params):
     Returns:
         list: Scaled input features.
     """
-    ne, Te, Ti, vy, B_mag, R_mag, ip, beta_n, zeff, eps = x
+    psi, ne, Te, Ti, vy, B_mag, R_mag, ip, beta_n, zeff, eps = x
 
+    psi = scale_parameter(psi, scaling_params["psi"])
     ne = scale_parameter(ne, scaling_params["ne"])
     Te = scale_parameter(Te, scaling_params["Te"])
     Ti = scale_parameter(Ti, scaling_params["Ti"])
@@ -110,7 +112,7 @@ def scale_model_input_eq(x, scaling_params):
     zeff = scale_parameter(zeff, scaling_params["zeff"])
     eps = scale_parameter(eps, scaling_params["eps"])
 
-    return [ne, Te, Ti, vy, B_mag, R_mag, ip, beta_n, zeff, eps]
+    return [psi, ne, Te, Ti, vy, B_mag, R_mag, ip, beta_n, zeff, eps]
 
 
 def scale_model_output(y, scaling_params):

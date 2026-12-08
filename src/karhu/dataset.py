@@ -248,7 +248,7 @@ def setup_dataset(
                         data[key].append(f[dataset_path][:])
                     # Special case.
                     # Needs to be the same throughout the datasets.
-                    karhu_psin_axis = f["karhu/psin_axis"][:]
+                    karhu_psin_axis = None,  # f["karhu/psin_axis"][:]
                     karhu_theta_axis = f["karhu/theta_axis"][:]
 
             except (OSError, KeyError, ValueError) as e:
@@ -310,7 +310,7 @@ def setup_dataset(
 
     data_config = {
         "scaling_params": scaling_params,
-        "karhu_psin_axis": karhu_psin_axis.tolist(),
+        # "karhu_psin_axis": karhu_psin_axis.tolist(),
         "karhu_theta_axis": karhu_theta_axis.tolist(),
         "n_removed_nan_samples": n_removed,
     }

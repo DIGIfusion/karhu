@@ -48,17 +48,17 @@ class EarlyStopping:
             self.best_score = score
             self.best_model_state = model.state_dict()
         elif score > self.best_score + self.delta:
-            logger.debug(
-                f"{score:.3e} {self.best_score:.3e} {self.best_score + self.delta:.3e}, "
-                + f"best score: {self.best_score:.3e}")
             self.counter += 1
             if self.counter >= self.patience:
+                logger.info(
+                    f"Early stopping due to patience {self.patience} being met. The model has not improved since epoch {self.best_model_epoch}.")
                 self.early_stop = True
         else:
             self.best_score = score
             self.best_model_state = model.state_dict()
             self.best_model_epoch = epoch
             self.counter = 0
+            logger.debug(f"New best score found: {self.best_score:.6f}")
 
     def load_best_model(self, model):
         logger.info(f"Loading best model from epoch: {self.best_model_epoch}")

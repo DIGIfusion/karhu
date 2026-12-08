@@ -1,5 +1,6 @@
 """
 Train a model.
+--c_logp1 0.01
 """
 
 import argparse
@@ -17,11 +18,12 @@ from torch.utils.data import DataLoader
 
 # Import model from KARHU
 from karhu.gmax import (
-    GMaxPredictor, EquilibriumPredictor, setup_dataset,
-    train_model_eq, test_model_eq, split_dataset
+    GMaxPredictor, EquilibriumPredictor,
+    train_model_eq, test_model_eq,
+    load_model, load_ensemble_model
 )
 # Custom libraries
-from karhu import setup_logger
+from karhu import setup_logger, setup_dataset, split_dataset
 from karhu import (
     plot_losses, plot_pred_vs_true, plot_confusion_matrix,
     get_regression_scores, get_classification_scores,)
@@ -48,50 +50,77 @@ def main():
     parser.add_argument("-e", "--epochs", type=int, help="Number of epochs for training")
     parser.add_argument("-m", "--model", type=str, help="ML model")
     # parser.add_argument("--dataset_dir", type=str, required=True, help="Path to the training dataset directory",)
-    parser.add_argument(
-        "--db_dirs",
-        type=str,
-        nargs="+",
-        required=True,
-        help="Paths to the database directories",
-    )
+    parser.add_argument("--db_dirs", type=str, nargs="+", required=True, help="Paths to the database directories",)
     # Optional arguments for second dataset mix
     parser.add_argument("--seed", type=int, default=42, help="Random seed.",)
     parser.add_argument("--lr", type=float, default=0.001, help="Learning rate.",)
     parser.add_argument("--batch_size", type=int, default=256, help="Size of batch (training and validation sets).",)
     parser.add_argument("--model_name", type=str, default="KARHU", help="Name of the model to MLFLOW.",)
     parser.add_argument("--castor", action="store_true", help="Use CASTOR growth rate.")
+    parser.add_argument("--c_logp1", type=float, default=None, help="Constant logp1_transformation_c")
 
     args = parser.parse_args()
     logger.info(get_args_description(args))
 
     # New setup
+    karhu_model_dir = "/scratch/project_2009007/ambrunc/dev_karhu/karhu/models/model_20261208_105217"
+    # eq_model_config = {
+    #     "conv_input_sizes": (64, 64, 64, 128),
+    #     "scalar_inputs": 6,
+    #     "conv_kernel_sizes": (7, 5, 3),
+    #     "out_channels": 16,
+    #     "pool_kernel_size": 2,
+    #     "fc_hidden_dims": 128,
+    #     "conv_dropout": 0.0,
+    #     "fc_dropout": 0.0,
+    # }
+    # karhu_model_config = {
+    #     "conv_input_sizes": (64, 64, 64, 128),
+    #     "scalar_inputs": 2,
+    #     "conv_kernel_sizes": (7, 5, 3),
+    #     "out_channels": 32,
+    #     "pool_kernel_size": 2,
+    #     "fc_hidden_dims": (256, 128),
+    #     "conv_dropout": 0.0,
+    #     "fc_dropout": 0.0,
+    # }
+
     eq_model_config = {
-        "conv_input_sizes": (64, 64, 64, 128),
-        "scalar_inputs": 5,
+        "n_profile_channels": 4,        # ne, Te, Ti, psi
+        "profile_size": 64,
+        "shape_size": 128,
+        "scalar_inputs": 6,             # b_mag, r_mag, Ip, beta_n, zeff, eps
         "conv_kernel_sizes": (7, 5, 3),
-        "out_channels": 16,
+        "profile_out_channels": 64,
+        "shape_out_channels": 32,
         "pool_kernel_size": 2,
-        "fc_hidden_dims": 128,
-        "conv_dropout": 0.0,
-        "fc_dropout": 0.0,
+        "fc_hidden_dims": (256,),
+        "decoder_channels": (64, 32, 16),   # 3 stages: 8 -> 16 -> 32 -> 64
+        "n_outputs": 3,                 # p, qs, rbphi
+        "conv_dropout": 0.1,
+        "fc_dropout": 0.1,
     }
     karhu_model_config = {
-        "conv_input_sizes": (64, 64, 64, 128),
+        "n_profile_channels": 4,
+        "profile_size": 64,
+        "shape_size": 128,
         "scalar_inputs": 2,
         "conv_kernel_sizes": (7, 5, 3),
-        "out_channels": 32,
+        # "conv_kernel_sizes": (21, 15, 7),
+        "profile_out_channels": 64,
+        "shape_out_channels": 32,
         "pool_kernel_size": 2,
-        "fc_hidden_dims": (256, 128),
+        "fc_hidden_dims": (128, 128, 64),
         "conv_dropout": 0.0,
-        "fc_dropout": 0.0,
+        "fc_dropout": 0.1,
     }
+
     model = EquilibriumPredictor(eq_model_config)
-    model_karhu = GMaxPredictor(karhu_model_config)
-    model_karhu.load_state_dict(
-        torch.load(
-            '/scratch/project_2009007/ambrunc/dev_karhu/karhu/model_tmp/all_karhu/model.pt',
-            weights_only=True))
+
+    # karhu_models, karhu_model_config = load_ensemble_model(ensemble_dir)
+    # karhu_model = karhu_models[0]
+
+    karhu_model, karhu_model_config = load_model(karhu_model_dir)
 
     epochs = args.epochs
     optimizer = optim.Adam(model.parameters(), lr=args.lr)
@@ -102,6 +131,7 @@ def main():
 
     # Load dataset(s)
     dataset_mappings = {
+        "psi": "profiles/psi",
         "qs": "profiles/qs",
         "p": "profiles/p0",
         "rbphi": "profiles/rbphi",
@@ -117,9 +147,12 @@ def main():
         "ip": "scalars/ip",
         "beta_n": "scalars/betan",
         "zeff": "scalars/zeff",
+        "eps": "scalars/eps",
     }
     dataset, data_config = setup_dataset(
-        dir_paths=args.db_dirs, dataset_mappings=dataset_mappings)
+        dir_paths=args.db_dirs,
+        dataset_mappings=dataset_mappings,
+        log_transformation_c=args.c_logp1)
     config = data_config | eq_model_config
     save_config(SAVE_DIR, config)
 
@@ -144,9 +177,15 @@ def main():
 
     # Train equilibrium model
     train_losses, val_losses = train_model_eq(
-        model, model_karhu, optimizer, model.loss_fn, train_loader,
-        val_loader, epochs=epochs,
-        early_stopping=False, early_stopping_min_delta=0.00001,
+        model=model,
+        karhu_model=karhu_model,
+        optimizer=optimizer,
+        criterion=model.loss_fn,
+        train_loader=train_loader,
+        val_loader=val_loader,
+        epochs=epochs,
+        early_stopping=True,
+        early_stopping_min_delta=0.00001,
         early_stopping_patience=20
     )
 
@@ -165,7 +204,7 @@ def main():
     logger.info("Evaluating TEST SET...")
 
     y_test, y_pred, gamma_test, gamma_pred = test_model_eq(
-        model, model_karhu, test_loader, dataset=dataset, device=DEVICE)
+        model, karhu_model, test_loader, dataset=dataset, device=DEVICE)
 
     classification_metrics = get_classification_scores(
         y_true=gamma_test, y_pred=gamma_pred, threshold=0.03)
