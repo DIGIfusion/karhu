@@ -17,3 +17,4 @@ def setup_logger(log_file="training.log", level=logging.INFO):
         ],
     )
     logging.getLogger("matplotlib").setLevel(logging.WARNING)
+    logging.getLogger("PIL").setLevel(logging.WARNING)
