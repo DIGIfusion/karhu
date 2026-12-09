@@ -188,7 +188,8 @@ def main():
         epochs=epochs,
         early_stopping=True,
         early_stopping_min_delta=0.00001,
-        early_stopping_patience=20
+        early_stopping_patience=20,
+        checkpoint_path=os.path.join(SAVE_DIR, "best_model.pt"),
     )
 
     # Save model

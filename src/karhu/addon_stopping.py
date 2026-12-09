@@ -3,6 +3,10 @@ EarlyStopping class for PyTorch
 """
 import copy
 import logging
+import os
+
+import torch
+
 logger = logging.getLogger(__name__)
 
 
@@ -33,14 +37,21 @@ class EarlyStopping:
                 break
         early_stopping.load_best_model(model)
     """
-    def __init__(self, patience=5, delta=0):
+    def __init__(self, patience=5, delta=0, checkpoint_path=None):
         self.patience = patience
         self.delta = delta
+        self.checkpoint_path = checkpoint_path
         self.best_score = None
         self.early_stop = False
         self.counter = 0
         self.best_model_state = None
         self.best_model_epoch = None
+
+    def _save_checkpoint(self):
+        # Write to a temp file first so a crash cannot corrupt the checkpoint
+        tmp_path = self.checkpoint_path + ".tmp"
+        torch.save(self.best_model_state, tmp_path)
+        os.replace(tmp_path, self.checkpoint_path)
 
     def __call__(self, val_loss, model, epoch=None):
         score = val_loss
@@ -50,6 +61,8 @@ class EarlyStopping:
             self.best_model_state = copy.deepcopy(model.state_dict())
             self.best_model_epoch = epoch
             self.counter = 0
+            if self.checkpoint_path is not None:
+                self._save_checkpoint()
             logger.debug(f"New best score found: {self.best_score:.6f}")
         else:
             self.counter += 1

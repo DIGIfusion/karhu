@@ -39,3 +39,15 @@ def test_worse_within_delta_does_not_replace_best():
 def test_first_epoch_recorded_as_best():
     _, stopper = _run([0.5, 0.6], patience=5, delta=0.0)
     assert stopper.best_model_epoch == 0
+
+
+def test_best_weights_checkpointed_on_disk(tmp_path):
+    path = str(tmp_path / "best.pt")
+    model = torch.nn.Linear(1, 1)
+    stopper = EarlyStopping(patience=5, checkpoint_path=path)
+    for epoch, loss in enumerate([1.0, 0.5, 0.6]):
+        with torch.no_grad():
+            model.weight.fill_(float(epoch))
+        stopper(loss, model, epoch=epoch)
+    saved = torch.load(path)
+    assert saved["weight"].item() == 1.0

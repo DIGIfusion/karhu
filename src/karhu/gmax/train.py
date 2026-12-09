@@ -28,6 +28,7 @@ def train_model(
     early_stopping: bool = False,
     early_stopping_patience: int = 3,
     early_stopping_min_delta: float = 1e-3,
+    checkpoint_path: str = None,
 ):
     """Train the model with the given parameters.
     Args:
@@ -55,7 +56,8 @@ def train_model(
         )
         # Early stopping
         early_stopper = EarlyStopping(
-            patience=early_stopping_patience, delta=early_stopping_min_delta)
+            patience=early_stopping_patience, delta=early_stopping_min_delta,
+            checkpoint_path=checkpoint_path)
 
     loss_dict_epoch = {}
     for epoch in range(epochs):
@@ -254,6 +256,7 @@ def train_model_eq(
     early_stopping: bool = False,
     early_stopping_patience: int = 3,
     early_stopping_min_delta: float = 1e-3,
+    checkpoint_path: str = None,
 ):
     """Train the model with the given parameters.
     Args:
@@ -281,7 +284,8 @@ def train_model_eq(
         # Early stopping
         early_stopper = EarlyStopping(
             patience=early_stopping_patience,
-            delta=early_stopping_min_delta)
+            delta=early_stopping_min_delta,
+            checkpoint_path=checkpoint_path)
 
     loss_dict_epoch = {}
     for epoch in range(epochs):

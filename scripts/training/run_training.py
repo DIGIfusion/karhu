@@ -59,6 +59,8 @@ def main():
     parser.add_argument("--batch_size", type=int, default=256, help="Size of batch (training and validation sets).",)
     parser.add_argument("--castor", action="store_true", help="Use CASTOR growth rate.")
     parser.add_argument("--c_logp1", type=float, default=None, help="Constant logp1_transformation_c")
+    parser.add_argument("--no_psi", action="store_true", help="Do not use psi as an input (for datasets without profiles/psi).")
+    parser.add_argument("--profile_size", type=int, default=64, help="Number of points in the profiles.")
     parser.add_argument("--extra_test_dataset", type=str, required=False, default=None, help="Path to the test dataset directory",)
 
     args = parser.parse_args()
@@ -76,8 +78,9 @@ def main():
     #     "fc_dropout": 0.2,
     # }
     model_config = {
-        "n_profile_channels": 4,
-        "profile_size": 64,
+        "n_profile_channels": 3 if args.no_psi else 4,
+        "use_psi": not args.no_psi,
+        "profile_size": args.profile_size,
         "shape_size": 128,
         "scalar_inputs": 2,
         "conv_kernel_sizes": (7, 5, 3),
@@ -115,6 +118,9 @@ def main():
         # "eps": "scalars/radius"
         "eps": "scalars/eps"
     }
+    if args.no_psi:
+        for key in ("psi", "dp", "FdF"):
+            dataset_mappings.pop(key, None)
     dataset, data_config = setup_dataset(
         dir_paths=args.db_dirs,
         dataset_mappings=dataset_mappings,
@@ -144,7 +150,8 @@ def main():
         epochs=epochs,
         early_stopping=True,
         early_stopping_min_delta=0.00001,
-        early_stopping_patience=20
+        early_stopping_patience=20,
+        checkpoint_path=os.path.join(SAVE_DIR, "best_model.pt"),
     )
     with open(os.path.join(SAVE_DIR, "losses.npy"), 'wb') as f:
         np.save(f, train_losses)
