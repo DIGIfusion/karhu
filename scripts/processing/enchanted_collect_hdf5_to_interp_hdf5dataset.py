@@ -258,7 +258,7 @@ def read_sample(h_path, KARHU_PSI_GRID, KARHU_THETA_GRID,
                 "rvac": scals['input']['phys']["rvac"],
                 "bvac": bvac,
                 "zeff": zeff,
-                "rmag": rmag,  # Replacing mag with vac here!!
+                "rmag": rmag,
                 "bmag": bmag,
                 "mercier_stable": True,
                 "ballooning_stable": True,
@@ -416,7 +416,7 @@ def create_datasets(h5f, profiles, scalars):
 
 def get_profiles_from_simhdf5_hdf5(
         H_DIR, SAVE_PATH_FULL_PROFILES, KARHU_PSI_GRID, KARHU_THETA_GRID,
-        max_teped_kev=10.0, max_q_edge=10.0, chunk_size=2000):
+        max_teped_kev=10.0, max_q_edge=15.0, chunk_size=2000):
     """
     Collect profiles, scalars, and growthrates from simulation hdf55
     and store them in a structured HDF5 file.
