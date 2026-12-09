@@ -469,3 +469,136 @@ def ensemble_predict(ensemble, x):
         std_pred = preds.std(dim=0)
         mean_pred = torch.clamp(mean_pred, min=0.0)
     return mean_pred, std_pred
+
+
+def _gmax_from_eq_outputs(
+        karhu_model, outputs, input_shape, scalar_params, scalar_names):
+    """Feed the (p, qs, rbphi) predicted by an equilibrium model to a
+    gmax model that does not use psi. eps and beta_n are taken from
+    scalar_params (columns named by scalar_names)."""
+    i_eps = scalar_names.index("eps")
+    i_beta = scalar_names.index("beta_n")
+    eps = scalar_params[:, i_eps:i_eps + 1]
+    beta_n = scalar_params[:, i_beta:i_beta + 1]
+    n = outputs.shape[-1]
+    return karhu_model(
+        None,
+        outputs[:, 0].reshape((-1, 1, n)),
+        outputs[:, 1].reshape((-1, 1, n)),
+        outputs[:, 2].reshape((-1, 1, n)),
+        input_shape, eps, beta_n)
+
+
+def train_model_eq_params(
+    model,
+    karhu_model,
+    optimizer,
+    criterion,
+    train_loader,
+    val_loader,
+    epochs=200,
+    device: str = "cpu",
+    early_stopping: bool = False,
+    early_stopping_patience: int = 3,
+    early_stopping_min_delta: float = 1e-3,
+    checkpoint_path: str = None,
+):
+    """Train an EquilibriumPredictorParams through a (frozen) gmax model
+    that does not use psi. The loss is computed on gamma, as in
+    train_model_eq.
+    Returns:
+        tuple: Training and validation losses for each epoch.
+    """
+    train_losses, val_losses = [], []
+    if early_stopping:
+        logger.info(
+            f"Early stopping constraints: patience={early_stopping_patience}, "
+            + f"min_delta={early_stopping_min_delta}")
+        early_stopper = EarlyStopping(
+            patience=early_stopping_patience,
+            delta=early_stopping_min_delta,
+            checkpoint_path=checkpoint_path)
+
+    for epoch in range(epochs):
+        start_time = time.time()
+        model.train()
+        running_loss = 0.0
+        for data in train_loader:
+            input_shape, scalar_params, labels, gamma = (
+                model.get_input_from_batch_data(data, device))
+            optimizer.zero_grad()
+            outputs = model(input_shape, scalar_params)
+            gamma_pred = _gmax_from_eq_outputs(
+                karhu_model, outputs, input_shape, scalar_params,
+                model.SCALAR_PARAMS)
+            loss = criterion(gamma_pred, gamma)
+            loss.backward()
+            optimizer.step()
+            running_loss += loss.item() * gamma.size(0)
+        train_loss = running_loss / len(train_loader.dataset)
+        train_losses.append(train_loss)
+
+        model.eval()
+        running_loss = 0.0
+        with torch.no_grad():
+            for data in val_loader:
+                input_shape, scalar_params, labels, gamma = (
+                    model.get_input_from_batch_data(data, device))
+                outputs = model(input_shape, scalar_params)
+                gamma_pred = _gmax_from_eq_outputs(
+                    karhu_model, outputs, input_shape, scalar_params,
+                    model.SCALAR_PARAMS)
+                loss = criterion(gamma_pred, gamma)
+                running_loss += loss.item() * gamma.size(0)
+        val_loss = running_loss / len(val_loader.dataset)
+        val_losses.append(val_loss)
+
+        logger.info(
+            f"Epoch {epoch+1}/{epochs} - "
+            + f"Train loss: {train_loss:.6f}, "
+            + f"Validation loss: {val_loss:.6f}, "
+            + f"Seconds: {time.time()-start_time:.2f}")
+
+        if early_stopping:
+            early_stopper(val_loss, model, epoch=epoch)
+            if early_stopper.early_stop:
+                logger.info("Early stopping")
+                break
+
+    if early_stopping:
+        early_stopper.load_best_model(model)
+
+    return train_losses, val_losses
+
+
+def test_model_eq_params(
+        model, karhu_model, test_loader, dataset, device: str = "cpu"):
+    """Returns (y_test, y_pred, gamma_test, gamma_pred). The profiles
+    y_pred are descaled; gamma is descaled and detransformed."""
+    model.eval()
+    with torch.no_grad():
+        for data in test_loader:
+            input_shape, scalar_params, labels, gamma = (
+                model.get_input_from_batch_data(data, device))
+            y_pred = model(input_shape, scalar_params)
+            gamma_pred = _gmax_from_eq_outputs(
+                karhu_model, y_pred, input_shape, scalar_params,
+                model.SCALAR_PARAMS)
+
+    y_test = labels.cpu().numpy()
+    y_pred = y_pred.cpu().numpy()
+    gamma_test = gamma.cpu().numpy()
+    gamma_pred = gamma_pred.cpu().numpy()
+
+    for i, name in enumerate(("p", "qs", "rbphi")):
+        lo, hi = dataset.scaling_params[name]
+        y_pred[:, i] = dataset.descale_minmax(y_pred[:, i], lo, hi)
+
+    lo, hi = dataset.scaling_params["gamma"]
+    gamma_test = dataset.descale_minmax(gamma_test, lo, hi)
+    gamma_pred = dataset.descale_minmax(gamma_pred, lo, hi)
+    if dataset.transformed:
+        gamma_test = dataset._detransform(gamma_test, c=dataset.c)
+        gamma_pred = dataset._detransform(gamma_pred, c=dataset.c)
+
+    return (y_test, y_pred, gamma_test, gamma_pred)

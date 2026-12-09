@@ -611,6 +611,112 @@ class EquilibriumPredictor(nn.Module):
             b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma)
 
 
+class EquilibriumPredictorParams(nn.Module):
+    """
+    Variant of EquilibriumPredictor that takes the parametrised pedestal
+    profiles (scalars group) instead of the ne and Te profiles.
+
+    Inputs: the plasma shape and a single scalar_params vector (B, 16)
+    ordered as SCALAR_PARAMS. The 16 scalars are the 10 pedestal parameters for ne and Te
+    and the 6 global scalars (b_mag, r_mag, ip, beta_n, zeff, eps),
+    so model_config["scalar_inputs"] is 16.
+    No profile tower or psi grid is needed. Decoder and output are as in
+    EquilibriumPredictor: (B, 3, profile_size), channel order
+    (p, qs, rbphi).
+    """
+
+    # Keys of the batch data making up scalar_params, in order
+    SCALAR_PARAMS = (
+        "te_sep", "te_pedestal_mid", "te_pedestal_width",
+        "te_pedestal_pos", "te_pedestal_height",
+        "ne_sep", "ne_pedestal_mid", "ne_pedestal_width",
+        "ne_pedestal_pos", "ne_pedestal_height",
+        "b_mag", "r_mag", "ip", "beta_n", "zeff", "eps")
+
+    def __init__(self, model_config: dict):
+        super().__init__()
+        c = model_config
+
+        self.shape_tower = ConvTower(
+            in_channels=1,
+            out_channels=c["shape_out_channels"],         # e.g. 32
+            kernel_sizes=c["conv_kernel_sizes"],
+            pool_kernel_size=c["pool_kernel_size"],
+            input_size=c["shape_size"],                   # 128
+            dropout=c["conv_dropout"],
+            padding_mode="circular",
+        )
+        n_scalars = c["scalar_inputs"]                    # 16
+        self.scalar_mlp = nn.Sequential(
+            nn.Linear(n_scalars, 64), nn.LeakyReLU(),
+            nn.Linear(64, 64), nn.LeakyReLU(),
+        )
+
+        chs = list(c["decoder_channels"])                 # e.g. (64, 32, 16)
+        self.n_up = len(chs)
+        if c["profile_size"] % (2 ** self.n_up) != 0:
+            raise ValueError(
+                "profile_size must be divisible by 2**len(decoder_channels)")
+        self.dec_in_ch = chs[0]
+        self.latent_len = c["profile_size"] // (2 ** self.n_up)
+        latent_dim = self.dec_in_ch * self.latent_len
+
+        in_dim = self.shape_tower.out_dim + 64
+        dims = [in_dim, *c["fc_hidden_dims"], latent_dim]
+        self.fcs = nn.ModuleList(
+            nn.Linear(a, b) for a, b in zip(dims[:-1], dims[1:])
+        )
+        self.fc_dropout = nn.Dropout(p=c["fc_dropout"])
+
+        ups = []
+        in_ch = chs[0]
+        for out_ch in chs:
+            ups.append(nn.ConvTranspose1d(
+                in_ch, out_ch, kernel_size=4, stride=2, padding=1))
+            in_ch = out_ch
+        self.ups = nn.ModuleList(ups)
+        self.out_conv = nn.Conv1d(
+            chs[-1], c["n_outputs"], kernel_size=3, padding=1)
+
+        self.loss_fn = nn.MSELoss()
+
+    def forward(self, input_shape, scalar_params):
+        """scalar_params: (B, 16) tensor ordered as SCALAR_PARAMS."""
+        x = torch.cat([
+            self.shape_tower(input_shape),
+            self.scalar_mlp(scalar_params)], dim=1)
+
+        last = len(self.fcs) - 1
+        for i, fc in enumerate(self.fcs):
+            x = F.leaky_relu(fc(x))
+            if i < last:                       # no dropout on the latent
+                x = self.fc_dropout(x)
+
+        x = x.view(-1, self.dec_in_ch, self.latent_len)
+        for up in self.ups:
+            x = F.leaky_relu(up(x))
+        return self.out_conv(x)                # (B, 3, profile_size)
+
+    def get_input_from_batch_data(self, data, device):
+        """
+        data:
+            Batch from DataLoader. Needs the keys of SCALAR_PARAMS plus
+            shape, p, qs, rbphi, gamma.
+        device:
+            cpu or gpu
+        Returns (input_shape, scalar_params, labels, gamma).
+        """
+        scalar_params = torch.stack(
+            [data[k].to(device).reshape(-1) for k in self.SCALAR_PARAMS],
+            dim=1)
+        labels = torch.cat(
+            (data["p"].to(device), data["qs"].to(device),
+             data["rbphi"].to(device)), dim=1)
+        return (
+            data["shape"].to(device), scalar_params,
+            labels, data["gamma"].to(device))
+
+
 def predict_gmax_from_equilibrium(eq_model, gmax_model, input_psi, input_ne,
                                   input_Te, input_Ti, input_shape,
                                   b_mag, r_mag, Ip, beta_n, zeff, eps):
@@ -677,3 +783,24 @@ def load_ensemble_model_eq(
         models.append(model)
 
     return models, model_config
+
+
+def load_model_eq_params(
+    model_dir: str
+) -> tuple[torch.nn.Module, dict[str, np.ndarray]]:
+    """ The model directory should contain
+    - model.pt containing the weights
+    - model_config.json containing the scaling parameters and
+      interpolation axes for the inputs and outputs
+    """
+    with open(
+            os.path.join(model_dir, "model_config.json",), "r",
+            encoding="utf-8",) as f:
+        model_config = json.load(f)
+
+    model = EquilibriumPredictorParams(model_config)
+    model.load_state_dict(
+        torch.load(os.path.join(model_dir, "model.pt"), weights_only=True,)
+    )
+    model.eval()
+    return model, model_config
