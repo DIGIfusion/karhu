@@ -502,7 +502,6 @@ def _gmax_from_eq_outputs(
     beta_n = scalar_params[:, i_beta:i_beta + 1]
     n = outputs.shape[-1]
     return karhu_model(
-        None,
         outputs[:, 0].reshape((-1, 1, n)),
         outputs[:, 1].reshape((-1, 1, n)),
         outputs[:, 2].reshape((-1, 1, n)),

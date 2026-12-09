@@ -319,6 +319,7 @@ def load_karhu_input_from_helena(
 
     # geometric axis magnetic field strength
     *_, B_0H = read_fort20_beta_section(fname_f20)
+    beta_n = read_helena_fort20_beta_section(fname_f20)["betan"]
 
     epsilon = f10data["phys"]["eps"]  # inv. aspect ratio
     R_vac   = f10data["phys"]["rvac"] # major radius in vaccuum
@@ -345,8 +346,8 @@ def load_karhu_input_from_helena(
         torch.tensor(q_karhu, dtype=torch.float32).unsqueeze(0).unsqueeze(0),
         torch.tensor(rbphi_karhu, dtype=torch.float32).unsqueeze(0).unsqueeze(0),
         torch.tensor(rhobndry_karhu, dtype=torch.float32).unsqueeze(0).unsqueeze(0),
-        torch.tensor(B_mag, dtype=torch.float32).unsqueeze(0),
-        torch.tensor(R_mag, dtype=torch.float32).unsqueeze(0),
+        torch.tensor(epsilon, dtype=torch.float32).unsqueeze(0),
+        torch.tensor(beta_n, dtype=torch.float32).unsqueeze(0),
     ]
     return x
 
