@@ -13,12 +13,12 @@ import matplotlib.pyplot as plt
 import torch
 # from torch import nn
 from torch import optim
-from torch.utils.data import DataLoader, random_split
+from torch.utils.data import DataLoader
 
 from karhu import setup_logger
 from karhu.gmax import (GMaxPredictor, train_model, test_model)
 from karhu import (
-    setup_dataset,
+    setup_dataset, split_dataset,
     plot_losses, get_regression_scores,
     plot_pred_vs_true, plot_confusion_matrix,
     get_classification_scores,
@@ -53,15 +53,18 @@ def main():
     parser.add_argument("--model_name", type=str, default="KARHU-ensemble", help="Name of the model to MLFLOW.",)
     parser.add_argument("--training_split", type=float, default=0.7, help="Fraction of the data used in training vs validation.")
     parser.add_argument("--c_logp1", type=float, default=None, help="Constant logp1_transformation_c")
+    parser.add_argument("--profile_size", type=int, default=64, help="Number of points in the profiles.")
+    parser.add_argument("--extra_test_dataset", type=str, required=False, default=None, help="Path to the test dataset directory",)
 
     args = parser.parse_args()
 
     slurm_id = os.environ.get("SLURM_JOB_ID", "noslurm")
-    SAVE_NAME = f"model_{slurm_id}_ens{args.ensemble_id}"
+    SAVE_NAME = (f"model_{slurm_id}_ens{args.ensemble_id}"
+                 + os.environ.get("KARHU_RUN_TAG", ""))
     SAVE_DIR = os.path.join(SCRIPT_DIR, "../../models", SAVE_NAME)
     os.makedirs(SAVE_DIR, exist_ok=False)
 
-    setup_logger(os.path.join(SAVE_DIR, "training.log"))
+    setup_logger(os.path.join(SAVE_DIR, "training.log"), "DEBUG")
     logger = logging.getLogger(__name__)
     logger.info("Starting.")
     logger.info("Device: %s", DEVICE)
@@ -82,8 +85,8 @@ def main():
     #     "fc_dropout": 0.2,
     # }
     model_config = {
-        "n_profile_channels": 4,
-        "profile_size": 64,
+        "n_profile_channels": 3,
+        "profile_size": args.profile_size,
         "shape_size": 128,
         "scalar_inputs": 2,
         "conv_kernel_sizes": (7, 5, 3),
@@ -98,7 +101,7 @@ def main():
 
     # Load data
     dataset_mappings = {
-        "psi": "profiles/psi",
+        # "psi": "profiles/psi",
         "qs": "profiles/qs",
         "p": "profiles/p0",
         "rbphi": "profiles/rbphi",
@@ -116,24 +119,10 @@ def main():
     config = data_config | model_config
     save_config(SAVE_DIR, config)
 
-    # Ratios for splitting data set
+    # The test set is fixed by --seed; train/val split varies per member.
     test_ratio = 0.10
     train_ratio = args.training_split
-
-    n_total = len(dataset)
-    n_test = int(test_ratio * n_total)
-    n_trainval = n_total - n_test
-    n_train = int(train_ratio * n_trainval)
-    n_val = n_trainval - n_train
-
-    logger.info(
-        f"Total data samples: {n_total}, "
-        f"test: {n_test}, train: {n_train}, val: {n_val}"
-    )
-
-    g_test = torch.Generator().manual_seed(args.seed)
-    trainval_data, test_data = random_split(
-        dataset, [n_trainval, n_test], generator=g_test)
+    val_ratio = 1.0 - test_ratio - train_ratio
 
     ens_id = args.ensemble_id
     ens_seed = args.seed + ens_id
@@ -153,13 +142,12 @@ def main():
         weight_decay=args.weight_decay
     )
 
-    # --- Train / val split (varies per ensemble member) ---
-    g_tv = torch.Generator().manual_seed(ens_seed)
-    train_data, val_data = random_split(
-        trainval_data,
-        [n_train, n_val],
-        generator=g_tv
-    )
+    train_data, val_data, test_data = split_dataset(
+        dataset, train_ratio, val_ratio, test_ratio,
+        base_seed=args.seed, ensemble_seed=ens_seed)
+    logger.info(
+        "Samples: train %d, val %d, test %d",
+        len(train_data), len(val_data), len(test_data))
 
     train_loader = DataLoader(
         train_data, batch_size=args.batch_size, shuffle=True)
@@ -180,7 +168,8 @@ def main():
         early_stopping=True,
         early_stopping_min_delta=1e-5,
         early_stopping_patience=70,
-        dataset_mappings=dataset_mappings
+        dataset_mappings=dataset_mappings,
+        checkpoint_path=os.path.join(SAVE_DIR, "best_model.pt"),
     )
 
     # Save member
@@ -230,6 +219,43 @@ def main():
     plt.tight_layout()
     fig.savefig(filename)
     logger.info(f"Figure saved: {filename}")
+    # ======================== #
+    # EXTRA test data set
+    # ======================== #
+    if args.extra_test_dataset is not None:
+        logger.info("Setting up EXTRA test dataset...")
+        extra_dataset, _ = setup_dataset(
+            dir_paths=[args.extra_test_dataset],
+            dataset_mappings=dataset_mappings,
+            log_transformation_c=args.c_logp1,
+            scaling_params=dataset.scaling_params)
+        logger.info(
+            f"Evaluating EXTRA test dataset {args.extra_test_dataset} "
+            f"({len(extra_dataset)} samples).")
+        extra_loader = DataLoader(
+            extra_dataset, batch_size=len(extra_dataset), shuffle=False)
+        y_test, y_pred = test_model(
+            model, extra_loader, dataset=extra_dataset, device=DEVICE)
+        np.save(os.path.join(SAVE_DIR, "y_test_extra.npy"), y_test)
+        np.save(os.path.join(SAVE_DIR, "y_pred_extra.npy"), y_pred)
+
+        classification_metrics = get_classification_scores(
+            y_true=y_test, y_pred=y_pred, threshold=0.03)
+        for k, v in classification_metrics.items():
+            logger.info(f"{k}: {v:.5f}")
+        for k, v in get_regression_scores(y_test, y_pred).items():
+            logger.info(f"{k}: {v:.5f}")
+
+        filename = os.path.join(SAVE_DIR, "pred_vs_true_testset_EXTRA.png")
+        fig, axs = plt.subplots(1, 2, figsize=(9, 4))
+        plot_pred_vs_true(y_test, y_pred, ax=axs[0],)
+        plot_confusion_matrix(
+            ax=axs[1], y_true=y_test,
+            y_pred=y_pred, threshold=0.03)
+        plt.tight_layout()
+        fig.savefig(filename)
+        logger.info(f"Figure saved: {filename}")
+
     logger.info("Total runtime: %s", datetime.now() - start_time)
 
 

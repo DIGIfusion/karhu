@@ -11,16 +11,16 @@ from datetime import datetime
 import numpy as np
 import torch
 from torch import optim
-from torch.utils.data import DataLoader, random_split
+from torch.utils.data import DataLoader
 import matplotlib.pyplot as plt
 # import mlflow
 # from dotenv import load_dotenv
 
 # Custom libraries
-from karhu.logger_config import setup_logger
+from karhu import setup_logger
 from karhu.gmax import GMaxPredictor, train_model, test_model
 from karhu import (
-    setup_dataset,
+    setup_dataset, split_dataset,
     plot_losses, plot_pred_vs_true, plot_pred_vs_true_colored,
     plot_uncertainty_vs_error, plot_coverage_curve, plot_uncertainty_histogram,
     plot_confusion_matrix, get_classification_scores,
@@ -29,7 +29,8 @@ from karhu import (
 # Constants
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-SAVE_NAME = f"model_{datetime.now():%Y%m%d_%H%M%S}"
+SAVE_NAME = (f"model_{datetime.now():%Y%m%d_%H%M%S}"
+             + os.environ.get("KARHU_RUN_TAG", ""))
 SAVE_DIR = os.path.join(SCRIPT_DIR, "../../models", SAVE_NAME)
 
 
@@ -60,6 +61,8 @@ def main():
     parser.add_argument("--ensemble_size", type=int, default=3, help="Number of models in the ensemble.")
     parser.add_argument("--training_split", type=float, default=0.7, help="Fraction of the data used in training vs validation.")
     parser.add_argument("--c_logp1", type=float, default=None, help="Constant logp1_transformation_c")
+    parser.add_argument("--profile_size", type=int, default=64, help="Number of points in the profiles.")
+    parser.add_argument("--extra_test_dataset", type=str, required=False, default=None, help="Path to the test dataset directory",)
 
     args = parser.parse_args()
     logger.info(get_args_description(args))
@@ -77,8 +80,8 @@ def main():
     #     "fc_dropout": 0.2,
     # }
     model_config = {
-        "n_profile_channels": 4,
-        "profile_size": 64,
+        "n_profile_channels": 3,
+        "profile_size": args.profile_size,
         "shape_size": 128,
         "scalar_inputs": 2,
         "conv_kernel_sizes": (7, 5, 3),
@@ -93,7 +96,7 @@ def main():
 
     # Load data
     dataset_mappings = {
-        "psi": "profiles/psi",
+        # "psi": "profiles/psi",
         "qs": "profiles/qs",
         "p": "profiles/p0",
         "rbphi": "profiles/rbphi",
@@ -111,29 +114,15 @@ def main():
     config = data_config | model_config
     save_config(SAVE_DIR, config)
 
-    # Ratios for splitting data set
+    # Ratios for splitting data set. The test set is the same for all
+    # members (fixed by --seed); the train/val split varies per member.
     test_ratio = 0.10
     train_ratio = args.training_split
-
-    n_total = len(dataset)
-    n_test = int(test_ratio * n_total)
-    n_trainval = n_total - n_test
-    n_train = int(train_ratio * n_trainval)
-    n_val = n_trainval - n_train
-
-    logger.info(
-        f"Total data samples: {n_total}\n"
-        + f"Test set: {n_test} ({test_ratio*100}% of full data set)\n"
-        + f"Training set: {n_train} ({train_ratio*100}% of training+validation set)\n"
-        + f"Validation set: {n_val} ({100 - train_ratio*100}% of training+validation set)\n"
-    )
-
-    g_test = torch.Generator().manual_seed(args.seed)
-    trainval_data, test_data = random_split(
-        dataset, [n_trainval, n_test], generator=g_test)
+    val_ratio = 1.0 - test_ratio - train_ratio
 
     ensemble_preds = []
     ensemble_metrics = []
+    members = []
 
     for ens_id in range(args.ensemble_size):
         logger.info(
@@ -153,13 +142,12 @@ def main():
             weight_decay=args.weight_decay
         )
 
-        # --- Train / val split (varies per ensemble member) ---
-        g_tv = torch.Generator().manual_seed(ens_seed)
-        train_data, val_data = random_split(
-            trainval_data,
-            [n_train, n_val],
-            generator=g_tv
-        )
+        train_data, val_data, test_data = split_dataset(
+            dataset, train_ratio, val_ratio, test_ratio,
+            base_seed=args.seed, ensemble_seed=ens_seed)
+        logger.info(
+            "Samples: train %d, val %d, test %d",
+            len(train_data), len(val_data), len(test_data))
 
         train_loader = DataLoader(
             train_data, batch_size=args.batch_size, shuffle=True)
@@ -170,6 +158,9 @@ def main():
         # Train model
         # ======================== #
 
+        member_dir = os.path.join(SAVE_DIR, f"ensemble_{ens_id}")
+        os.makedirs(member_dir, exist_ok=True)
+
         train_losses, val_losses = train_model(
             model,
             optimizer,
@@ -177,15 +168,12 @@ def main():
             train_loader,
             val_loader,
             epochs=epochs,
-            early_stopping=False,
+            early_stopping=True,
             early_stopping_min_delta=1e-5,
             early_stopping_patience=20,
-            dataset_mappings=dataset_mappings
+            dataset_mappings=dataset_mappings,
+            checkpoint_path=os.path.join(member_dir, "best_model.pt"),
         )
-
-        # Save member
-        member_dir = os.path.join(SAVE_DIR, f"ensemble_{ens_id}")
-        os.makedirs(member_dir, exist_ok=True)
 
         torch.save(model.state_dict(), os.path.join(member_dir, "model.pt"))
         with open(os.path.join(member_dir, "losses.npy"), 'wb') as f:
@@ -235,6 +223,7 @@ def main():
         fig.savefig(filename)
         logger.info(f"Figure saved: {filename}")
 
+        members.append(model)
         ensemble_preds.append(y_pred)
         metrics = get_regression_scores(y_test, y_pred)
         ensemble_metrics.append(metrics)
@@ -270,7 +259,7 @@ def main():
     filename = os.path.join(SAVE_DIR, "pred_vs_true_testset.png")
     fig, axs = plt.subplots(1, 3, figsize=(14, 4))
 
-    plot_pred_vs_true(y_test, y_pred, y_pred_std, ax=axs[0],)
+    plot_pred_vs_true(y_test, y_pred_mean, y_pred_std, ax=axs[0],)
     plot_pred_vs_true_colored(
         y_test,
         y_pred_mean,
@@ -278,7 +267,7 @@ def main():
         ax=axs[1])
     plot_confusion_matrix(
         ax=axs[2], y_true=y_test,
-        y_pred=y_pred, threshold=0.03)
+        y_pred=y_pred_mean, threshold=0.03)
 
     plt.tight_layout()
     fig.savefig(filename)
@@ -294,6 +283,52 @@ def main():
     plt.tight_layout()
     fig.savefig(filename)
     logger.info(f"Figure saved: {filename}")
+
+    # ======================== #
+    # EXTRA test data set
+    # ======================== #
+    if args.extra_test_dataset is not None:
+        logger.info("Setting up EXTRA test dataset...")
+        extra_dataset, _ = setup_dataset(
+            dir_paths=[args.extra_test_dataset],
+            dataset_mappings=dataset_mappings,
+            log_transformation_c=args.c_logp1,
+            scaling_params=dataset.scaling_params)
+        logger.info(
+            f"Evaluating EXTRA test dataset {args.extra_test_dataset} "
+            f"({len(extra_dataset)} samples).")
+        extra_loader = DataLoader(
+            extra_dataset, batch_size=len(extra_dataset), shuffle=False)
+
+        extra_preds = []
+        for member in members:
+            y_extra, y_pred_extra = test_model(
+                member, extra_loader, dataset=extra_dataset, device=DEVICE)
+            extra_preds.append(y_pred_extra)
+        extra_preds = np.stack(extra_preds, axis=0)
+        y_extra_mean = extra_preds.mean(axis=0)
+        y_extra_std = extra_preds.std(axis=0)
+
+        logger.info(
+            f"EXTRA ENSEMBLE mean predictive std: {y_extra_std.mean():.5f}")
+        classification_metrics = get_classification_scores(
+            y_true=y_extra, y_pred=y_extra_mean, threshold=0.03)
+        for k, v in classification_metrics.items():
+            logger.info(f"EXTRA ENSEMBLE {k}: {v:.5f}")
+        for k, v in get_regression_scores(y_extra, y_extra_mean).items():
+            logger.info(f"EXTRA ENSEMBLE {k}: {v:.5f}")
+
+        filename = os.path.join(SAVE_DIR, "pred_vs_true_testset_EXTRA.png")
+        fig, axs = plt.subplots(1, 3, figsize=(14, 4))
+        plot_pred_vs_true(y_extra, y_extra_mean, y_extra_std, ax=axs[0],)
+        plot_pred_vs_true_colored(
+            y_extra, y_extra_mean, y_extra_std, ax=axs[1])
+        plot_confusion_matrix(
+            ax=axs[2], y_true=y_extra,
+            y_pred=y_extra_mean, threshold=0.03)
+        plt.tight_layout()
+        fig.savefig(filename)
+        logger.info(f"Figure saved: {filename}")
 
     # Plot ensemble losses
     fig, axs = plt.subplots(2, 1, figsize=(10, 10))
@@ -339,5 +374,5 @@ def save_config(save_dir, config):
 
 if __name__ == "__main__":
     os.makedirs(SAVE_DIR, exist_ok=False)
-    setup_logger(os.path.join(SAVE_DIR, "training.log"))
+    setup_logger(os.path.join(SAVE_DIR, "training.log"), "DEBUG")
     main()
