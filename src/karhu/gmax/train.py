@@ -67,17 +67,20 @@ def train_model(
         running_loss = 0.0
         for data in train_loader:
             # Move inputs and labels to the device
-            (input_psi, input_p, input_qs, input_rbphi,
-             #   input_dp, input_FdF,
-             input_shape,
-             eps, beta_n,
-             labels
+            (
+                # input_psi,
+                input_p, input_qs, input_rbphi,
+                # input_dp, input_FdF,
+                input_shape,
+                eps, beta_n,
+                labels
              ) = model.get_input_from_batch_data(
                 data, device, dataset_mappings)
 
             optimizer.zero_grad()
             outputs = model(
-                input_psi, input_p, input_qs, input_rbphi,
+                # input_psi, 
+                input_p, input_qs, input_rbphi,
                 # input_dp, input_FdF,
                 input_shape,
                 eps, beta_n)
@@ -97,7 +100,8 @@ def train_model(
             for data in val_loader:
                 # Move inputs and labels to the device
                 (
-                    input_psi, input_p, input_qs, input_rbphi,
+                    # input_psi,
+                    input_p, input_qs, input_rbphi,
                     # input_dp, input_FdF,
                     input_shape,
                     eps, beta_n, labels
@@ -105,7 +109,8 @@ def train_model(
                     model.get_input_from_batch_data(data, device))
                 optimizer.zero_grad()
                 outputs = model(
-                    input_psi, input_p, input_qs, input_rbphi,
+                    # input_psi,
+                    input_p, input_qs, input_rbphi,
                     # input_dp, input_FdF,
                     input_shape,
                     eps, beta_n)
@@ -138,14 +143,17 @@ def train_model(
 def test_model(model, test_loader, dataset, device: str = "cpu",):
     """ Get model prediction given a dataloader. """
     for data in test_loader:
-        (input_psi, input_p, input_qs, input_rbphi,
-         #  input_dp, input_FdF,
-         input_shape,
-         eps, beta_n, labels) = (
+        (
+            # input_psi,
+            input_p, input_qs, input_rbphi,
+            # input_dp, input_FdF,
+            input_shape,
+            eps, beta_n, labels) = (
             model.get_input_from_batch_data(data, device)
         )
         y_pred = model(
-            input_psi, input_p, input_qs, input_rbphi,
+            # input_psi,
+            input_p, input_qs, input_rbphi,
             # input_dp, input_FdF,
             input_shape,
             eps,
@@ -188,14 +196,17 @@ def test_ensemble(models, test_loader, dataset, device: str = "cpu",):
     i = 0
     for model in models:
         for data in test_loader:
-            (input_psi, input_p, input_qs, input_rbphi,
-            #  input_dp, input_FdF,
-             input_shape,
-             eps, beta_n, labels) = (
+            (
+                # input_psi,
+                input_p, input_qs, input_rbphi,
+                #  input_dp, input_FdF,
+                input_shape,
+                eps, beta_n, labels) = (
                 model.get_input_from_batch_data(data, device)
             )
             y_pred = model(
-                input_psi, input_p, input_qs, input_rbphi,
+                # input_psi,
+                input_p, input_qs, input_rbphi,
                 # input_dp, input_FdF,
                 input_shape,
                 eps, beta_n)
@@ -295,18 +306,21 @@ def train_model_eq(
         running_loss = 0.0
         for data in train_loader:
             # Move inputs and labels to the device
-            (input_psi, input_ne, input_Te, input_Ti, input_shape,
-             b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma2) = (
+            (
+                # input_psi,
+                input_ne, input_Te, input_Ti, input_shape,
+                b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma2) = (
                 model.get_input_from_batch_data(data, device)
             )
             optimizer.zero_grad()
 
             outputs = model(
-                input_psi, input_ne, input_Te, input_Ti, input_shape,
+                # input_psi,
+                input_ne, input_Te, input_Ti, input_shape,
                 b_mag, r_mag, Ip, beta_n, zeff, eps)
 
             karhu_inputs = [
-                input_psi,
+                # input_psi,
                 outputs[:, 0].reshape((-1, 1, 64)),
                 outputs[:, 1].reshape((-1, 1, 64)),
                 outputs[:, 2].reshape((-1, 1, 64)),
@@ -342,18 +356,21 @@ def train_model_eq(
         with torch.no_grad():
             for data in val_loader:
                 # Move inputs and labels to the device
-                (input_psi, input_ne, input_Te, input_Ti, input_shape,
-                 b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma2) = (
+                (
+                    # input_psi, 
+                    input_ne, input_Te, input_Ti, input_shape,
+                    b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma2) = (
                     model.get_input_from_batch_data(data, device)
                 )
                 optimizer.zero_grad()
 
                 outputs = model(
-                    input_psi, input_ne, input_Te, input_Ti, input_shape,
+                    # input_psi,
+                    input_ne, input_Te, input_Ti, input_shape,
                     b_mag, r_mag, Ip, beta_n, zeff, eps)
 
                 karhu_inputs = [
-                    input_psi,
+                    # input_psi,
                     outputs[:, 0].reshape((-1, 1, 64)),
                     outputs[:, 1].reshape((-1, 1, 64)),
                     outputs[:, 2].reshape((-1, 1, 64)),
@@ -392,17 +409,20 @@ def test_model_eq(
         model, karhu_model, test_loader, dataset, device: str = "cpu"):
 
     for data in test_loader:
-        (input_psi, input_ne, input_Te, input_Ti, input_shape,
-         b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma2) = (
+        (
+            # input_psi,
+            input_ne, input_Te, input_Ti, input_shape,
+            b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma2) = (
             model.get_input_from_batch_data(data, device)
         )
 
         y_pred = model(
-            input_psi, input_ne, input_Te, input_Ti, input_shape,
+            # input_psi,
+            input_ne, input_Te, input_Ti, input_shape,
             b_mag, r_mag, Ip, beta_n, zeff, eps)
 
         karhu_inputs = [
-            input_psi,
+            # input_psi,
             y_pred[:, 0].reshape((-1, 1, 64)),
             y_pred[:, 1].reshape((-1, 1, 64)),
             y_pred[:, 2].reshape((-1, 1, 64)),

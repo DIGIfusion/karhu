@@ -237,8 +237,6 @@ class GMaxPredictor(nn.Module):
     def __init__(self, model_config: dict):
         super().__init__()
         c = model_config
-        # With use_psi=False, psi is not an input (n_profile_channels is 3)
-        self.use_psi = c.get("use_psi", True)
 
         # Stacked profiles (psi, p, qs, rbphi) share one tower
         self.profile_tower = ConvTower(
@@ -273,13 +271,13 @@ class GMaxPredictor(nn.Module):
 
         self.loss_fn = nn.MSELoss()
 
-    def forward(self, input_psi, input_p, input_qs, input_rbphi,
-                # input_dp, input_FdF,
-                input_shape, eps, beta_n):
+    def forward(self,
+            # input_psi,
+            input_p, input_qs, input_rbphi,
+            # input_dp, input_FdF,
+            input_shape, eps, beta_n):
         # each profile: (B, 1, 64) -> (B, 4, 64)
         profiles = [input_p, input_qs, input_rbphi]
-        if self.use_psi:
-            profiles = [input_psi] + profiles
         profiles = torch.cat(profiles, dim=1)
         scalars = torch.stack([eps.reshape(-1), beta_n.reshape(-1)], dim=1)  # (B, 2)
         x = torch.cat([
@@ -299,14 +297,15 @@ class GMaxPredictor(nn.Module):
             cpu or gpu
         """
         (
-            input_psi, input_p, input_qs, input_rbphi,
+            # input_psi, 
+            input_p, input_qs, input_rbphi,
             # input_dp, input_FdF,
             input_shape,
             # b_mag, r_mag,
             eps, beta_n,
             labels
         ) = (
-            data["psi"].to(device) if self.use_psi else None,
+            # data["psi"].to(device),
             data["p"].to(device),
             data["qs"].to(device),
             data["rbphi"].to(device),
@@ -320,7 +319,8 @@ class GMaxPredictor(nn.Module):
             data["gamma"].to(device),
         )
         return (
-            input_psi, input_p, input_qs, input_rbphi,
+            # input_psi,
+            input_p, input_qs, input_rbphi,
             # input_dp, input_FdF,
             input_shape,
             # b_mag, r_mag,
@@ -555,10 +555,15 @@ class EquilibriumPredictor(nn.Module):
 
         self.loss_fn = nn.MSELoss()
 
-    def forward(self, input_psi, input_ne, input_Te, input_Ti, input_shape,
-                b_mag, r_mag, Ip, beta_n, zeff, eps):
+    def forward(
+            self,
+            # input_psi,
+            input_ne, input_Te, input_Ti, input_shape,
+            b_mag, r_mag, Ip, beta_n, zeff, eps):
         # each profile: (B, 1, 64) -> (B, 3, 64)
-        profiles = torch.cat([input_psi, input_ne, input_Te, input_Ti], dim=1)
+        profiles = torch.cat([
+            # input_psi,
+            input_ne, input_Te, input_Ti], dim=1)
         scalars = torch.stack(
             [t.reshape(-1) for t in (b_mag, r_mag, Ip, beta_n, zeff, eps)],
             dim=1)                                        # (B, 6)
@@ -586,10 +591,12 @@ class EquilibriumPredictor(nn.Module):
         device:
             cpu or gpu
         """
-        (input_psi, input_ne, input_Te, input_Ti, input_shape,
-         b_mag, r_mag, Ip, beta_n, zeff, eps, p, qs, rbphi,
-         gamma) = (
-            data["psi"].to(device),
+        (
+            # input_psi, 
+            input_ne, input_Te, input_Ti, input_shape,
+            b_mag, r_mag, Ip, beta_n, zeff, eps, p, qs, rbphi,
+            gamma) = (
+            # data["psi"].to(device),
             data["ne"].to(device),
             data["Te"].to(device),
             data["Ti"].to(device),
@@ -607,7 +614,8 @@ class EquilibriumPredictor(nn.Module):
         )
         labels = torch.cat((p, qs, rbphi), dim=1)
         return (
-            input_psi, input_ne, input_Te, input_Ti, input_shape,
+            # input_psi, 
+            input_ne, input_Te, input_Ti, input_shape,
             b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma)
 
 
@@ -717,14 +725,19 @@ class EquilibriumPredictorParams(nn.Module):
             labels, data["gamma"].to(device))
 
 
-def predict_gmax_from_equilibrium(eq_model, gmax_model, input_psi, input_ne,
-                                  input_Te, input_Ti, input_shape,
-                                  b_mag, r_mag, Ip, beta_n, zeff, eps):
+def predict_gmax_from_equilibrium(
+        eq_model, gmax_model, 
+        # input_psi, 
+        input_ne,
+        input_Te, input_Ti, input_shape,
+        b_mag, r_mag, Ip, beta_n, zeff, eps):
     """Chain the two models: kinetic profiles -> equilibrium -> gmax."""
     profiles = eq_model(input_ne, input_Te, input_Ti, input_shape,
                         b_mag, r_mag, Ip, beta_n, zeff, eps)   # (B, 3, 64)
     p, qs, rbphi = profiles[:, 0:1], profiles[:, 1:2], profiles[:, 2:3]
-    return gmax_model(input_psi, p, qs, rbphi, input_shape, eps, beta_n)
+    return gmax_model(
+        # input_psi,
+        p, qs, rbphi, input_shape, eps, beta_n)
 
 
 def load_model_eq(
