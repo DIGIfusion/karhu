@@ -153,50 +153,21 @@ def get_yped_from_namelist(a0, ysep, d_ped, psi_mid):
     return a0 * TANH_NORMALIZER_shift + ysep
 
 
-def get_profiles_from_simhdf5_hdf5(
-        H_DIR, SAVE_PATH_FULL_PROFILES, KARHU_PSI_GRID, KARHU_THETA_GRID):
+def read_sample(h_path, KARHU_PSI_GRID, KARHU_THETA_GRID,
+                max_teped_kev, max_q_edge):
     """
-    Collect profiles, scalars, and growthrates from simulation hdf55
-    and store them in a structured HDF5 file.
+    Read one simulation hdf5 file and return
+    (profiles, scalars, growthrates_mishka, h_id), or None if the file is
+    unreadable, incomplete or rejected as unphysical. The file is always
+    closed before returning.
     """
+    try:
+        with h5py.File(h_path, 'r') as input_h5:
+            mishka = hdf5_group_to_dict(input_h5['mishka'])
 
-    # h5_path = SAVE_PATH_FULL_PROFILES
-    done = False
-    while done is False:
-        for i, h_dir1 in enumerate(H_DIR):
-            if i % 100 == 0:
-                print(datetime.now(), i)
-            if i % 2000 == 0:
-                h5f = h5py.File(
-                    os.path.join(
-                        SAVE_PATH_FULL_PROFILES,
-                        f'interp_{str(uuid.uuid1())}.h5'), 'w')
-                grp_profiles = h5f.create_group("profiles")
-                grp_scalars = h5f.create_group("scalars")
-                grp_meta = h5f.create_group("meta")
-                grp_karhu = h5f.create_group("karhu")
-                grp_mishka = h5f.create_group("growthrates_mishka")
-                grp_castor = h5f.create_group("growthrates_castor")
-
-                profile_dsets = {}
-                scalar_dsets = {}
-                mishka_dsets = {}
-                castor_dsets = {}
-                h_ids = []
-                h_dirs = []
-                karhu = {
-                    "psin_axis": KARHU_PSI_GRID,
-                    "theta_axis": KARHU_THETA_GRID
-                }
-                for key, value in karhu.items():
-                    grp_karhu.create_dataset(key, data=value)
-
-            try:
-                input_h5 = h5py.File(h_dir1)
-                mishka = hdf5_group_to_dict(input_h5['mishka'])
-            except Exception as e:
-                print('Skipping ', h_dir1, ' due to exception: ', str(e))
-                continue
+            if len(mishka) == 0:
+                print('Skipping ', h_path, ': no mishka entries')
+                return None
 
             all_gr_mishka = np.zeros((len(mishka), 3))
             for idx, key in enumerate(mishka.keys()):
@@ -213,11 +184,7 @@ def get_profiles_from_simhdf5_hdf5(
                 "iterations": all_gr_mishka[:, 2].astype(np.float32),
             }
 
-            if len(all_gr_mishka) == 0:
-                print('Skipping ', h_dir1, ': no mishka entries')
-                input_h5.close()
-                continue
-
+            # Unconverged (niter = 20) and NaN growth rates are set to zero
             gamma2 = np.nan_to_num(all_gr_mishka[:, 1], nan=0.0)
             gamma2 = np.where(all_gr_mishka[:, 2] >= 20, 0.0, gamma2)
             idx_max_mishka = np.argmax(gamma2)
@@ -277,51 +244,58 @@ def get_profiles_from_simhdf5_hdf5(
                 a0=ne_a0, ysep=ne_sep, d_ped=ne_pedestal_width,
                 psi_mid=ne_pedestal_mid)
 
-            try:
-                scalars = {
-                    "betan": scals['scalars']["betan"],
-                    "betap": scals['scalars']["betap"],
-                    "total_current": scals['scalars']["total_current"],
-                    "radius": scals['scalars']["radius"],
-                    "eps": eps,
-                    "b0": scals['scalars']["b0"],
-                    "bt": bvac,  # ['bt']
-                    "ip": ip,
-                    "q_on_axis": scals['profiles']['QS'][0],  # ["q_on_axis"],
-                    "q_at_boundary": scals['profiles']['QS'][-1],
-                    "rvac": scals['input']['phys']["rvac"],
-                    "bvac": bvac,
-                    "zeff": zeff,
-                    "rmag": rmag,  # Replacing mag with vac here!!
-                    "bmag": bmag,
-                    "mercier_stable": True,
-                    "ballooning_stable": True,
-                    "max_gr_mishka": max_gr_mishka,
-                    "max_gr_ntor_mishka": max_gr_ntor_mishka,
-                    "max_gr_castor": 0.0,  # Dummy
-                    "max_gr_ntor_castor": 0.0,  # Dummy
-                    "te_sep": te_sep,
-                    "te_pedestal_mid": te_pedestal_mid,
-                    "te_pedestal_width": te_pedestal_width,
-                    "te_pedestal_pos": te_pedestal_pos,
-                    "te_a0": te_a0,
-                    "te_a1": te_a1,
-                    "te_pedestal_height": te_pedestal_height,
-                    "ne_sep": ne_sep,
-                    "ne_pedestal_mid": ne_pedestal_mid,
-                    "ne_pedestal_width": ne_pedestal_width,
-                    "ne_pedestal_pos": ne_pedestal_pos,
-                    "ne_a0": ne_a0,
-                    "ne_a1": ne_a1,
-                    "ne_pedestal_height": ne_pedestal_height,
-                }
-            except Exception as e:
-                print('Exception due to scalars', str(e))
-                continue
+            scalars = {
+                "betan": scals['scalars']["betan"],
+                "betap": scals['scalars']["betap"],
+                "total_current": scals['scalars']["total_current"],
+                "radius": scals['scalars']["radius"],
+                "eps": eps,
+                "b0": scals['scalars']["b0"],
+                "bt": bvac,  # ['bt']
+                "ip": ip,
+                "q_on_axis": scals['profiles']['QS'][0],  # ["q_on_axis"],
+                "q_at_boundary": scals['profiles']['QS'][-1],
+                "rvac": scals['input']['phys']["rvac"],
+                "bvac": bvac,
+                "zeff": zeff,
+                "rmag": rmag,  # Replacing mag with vac here!!
+                "bmag": bmag,
+                "mercier_stable": True,
+                "ballooning_stable": True,
+                "max_gr_mishka": max_gr_mishka,
+                "max_gr_ntor_mishka": max_gr_ntor_mishka,
+                "max_gr_castor": 0.0,  # Dummy
+                "max_gr_ntor_castor": 0.0,  # Dummy
+                "te_sep": te_sep,
+                "te_pedestal_mid": te_pedestal_mid,
+                "te_pedestal_width": te_pedestal_width,
+                "te_pedestal_pos": te_pedestal_pos,
+                "te_a0": te_a0,
+                "te_a1": te_a1,
+                "te_pedestal_height": te_pedestal_height,
+                "ne_sep": ne_sep,
+                "ne_pedestal_mid": ne_pedestal_mid,
+                "ne_pedestal_width": ne_pedestal_width,
+                "ne_pedestal_pos": ne_pedestal_pos,
+                "ne_a0": ne_a0,
+                "ne_a1": ne_a1,
+                "ne_pedestal_height": ne_pedestal_height,
+            }
+
+            # Filter unphysical samples (non-finite values also rejected)
+            if not (np.isfinite(te_pedestal_height)
+                    and te_pedestal_height <= max_teped_kev):
+                print('Skipping ', h_path, ': teped =', te_pedestal_height,
+                      'keV >', max_teped_kev)
+                return None
+            q_edge = scalars["q_at_boundary"]
+            if not (np.isfinite(q_edge) and q_edge <= max_q_edge):
+                print('Skipping ', h_path, ': q_edge =', q_edge,
+                      '>', max_q_edge)
+                return None
 
             met = hdf5_group_to_dict(input_h5['enchanted_metadata'])
-            h_ids.append(str(met["h_id"]))
-            h_dirs.append(str(h_dir1))
+            h_id = str(met["h_id"])
 
             VX = np.array(scals['profiles']['VX'])
             VY = np.array(scals['profiles']['VY'])
@@ -354,130 +328,170 @@ def get_profiles_from_simhdf5_hdf5(
                 "preal": interpolate_psi_profile(
                     rw_s_0, np.array(scals['realworld']['p']), KARHU_PSI_GRID),
             }
+    except Exception as e:
+        print('Skipping ', h_path, ' due to exception: ', repr(e))
+        return None
 
-            # Datasets has to be created before writing to them
-            if not profile_dsets:
-                for name, arr in profiles.items():
-                    dset = grp_profiles.create_dataset(
-                        name,
-                        shape=(0,) + arr.shape,
-                        maxshape=(None,) + arr.shape,
-                        dtype=arr.dtype,
-                        chunks=True,
-                        compression="gzip",
-                    )
-                    dset.attrs["description"] = f"{name} profile"
-                    profile_dsets[name] = dset
+    return profiles, scalars, growthrates_mishka, h_id
 
-            if not scalar_dsets:
-                for name, val in scalars.items():
-                    dset = grp_scalars.create_dataset(
-                        name,
-                        shape=(0,),
-                        maxshape=(None,),
-                        dtype=np.asarray(val).dtype,
-                        chunks=True,
-                        compression="gzip",
-                    )
-                    dset.attrs["description"] = name
-                    scalar_dsets[name] = dset
 
-            # Variable length data types for growth rates
-            vlen_int = h5py.vlen_dtype(np.int32)
-            vlen_float = h5py.vlen_dtype(np.float32)
-            if not mishka_dsets:
-                dset = grp_mishka.create_dataset(
-                    "ntor",
-                    shape=(0,),
-                    maxshape=(None,),
-                    dtype=vlen_int,
-                    chunks=True,
-                    compression="gzip",
-                )
-                dset.attrs["description"] = "ntor"
-                mishka_dsets["ntor"] = dset
-                dset = grp_mishka.create_dataset(
-                    "gamma2",
-                    shape=(0,),
-                    maxshape=(None,),
-                    dtype=vlen_float,
-                    chunks=True,
-                    compression="gzip",
-                )
-                dset.attrs["description"] = "gamma2"
-                mishka_dsets["gamma2"] = dset
-                dset = grp_mishka.create_dataset(
-                    "iterations",
-                    shape=(0,),
-                    maxshape=(None,),
-                    dtype=vlen_int,
-                    chunks=True,
-                    compression="gzip",
-                )
-                dset.attrs["description"] = "iterations"
-                mishka_dsets["iterations"] = dset
+def create_chunk_file(save_path, KARHU_PSI_GRID, KARHU_THETA_GRID):
+    """Create a new output hdf5 file with its groups and the karhu grids."""
+    h5f = h5py.File(
+        os.path.join(save_path, f'interp_{str(uuid.uuid1())}.h5'), 'w')
+    h5f.create_group("profiles")
+    h5f.create_group("scalars")
+    h5f.create_group("meta")
+    karhu = h5f.create_group("karhu")
+    h5f.create_group("growthrates_mishka")
+    h5f.create_group("growthrates_castor")
+    karhu.create_dataset("psin_axis", data=KARHU_PSI_GRID)
+    karhu.create_dataset("theta_axis", data=KARHU_THETA_GRID)
+    return h5f
 
-            if not castor_dsets:
-                dset = grp_castor.create_dataset(
-                    "ntor",
-                    shape=(0,),
-                    maxshape=(None,),
-                    dtype=vlen_int,
-                    chunks=True,
-                    compression="gzip",
-                )
-                dset.attrs["description"] = "ntor"
-                castor_dsets["ntor"] = dset
-                dset = grp_castor.create_dataset(
-                    "gamma2",
-                    shape=(0,),
-                    maxshape=(None,),
-                    dtype=vlen_float,
-                    chunks=True,
-                    compression="gzip",
-                )
-                dset.attrs["description"] = "gamma2"
-                castor_dsets["gamma2"] = dset
-                dset = grp_castor.create_dataset(
-                    "iterations",
-                    shape=(0,),
-                    maxshape=(None,),
-                    dtype=vlen_int,
-                    chunks=True,
-                    compression="gzip",
-                )
-                dset.attrs["description"] = "iterations"
-                castor_dsets["iterations"] = dset
 
-            # Add profiles to datasets
-            for name, arr in profiles.items():
-                dset = profile_dsets[name]
-                dset.resize(dset.shape[0] + 1, axis=0)
-                dset[-1] = arr
-
-            # Add scalar to datasets
-            for name, val in scalars.items():
-                dset = scalar_dsets[name]
-                dset.resize(dset.shape[0] + 1, axis=0)
-                dset[-1] = val
-
-            # Add growthrates to datasets
-            for key, arr in growthrates_mishka.items():
-                dset = mishka_dsets[key]
-                dset.resize(dset.shape[0] + 1, axis=0)
-                dset[-1] = arr
-
-            # Add growthrates to datasets
-            # for key, arr in growthrates_castor.items():
-            #    dset = castor_dsets[key]
-            #    dset.resize(dset.shape[0] + 1, axis=0)
-            #    dset[-1] = arr
-
-        # Save meta info as string datasets
+def finalize_chunk(h5f, h_ids, h_dirs):
+    """Write the meta info of a chunk as string datasets and close the file."""
+    try:
         dt = h5py.string_dtype(encoding='utf-8')
+        grp_meta = h5f["meta"]
         grp_meta.create_dataset("h_id", data=np.array(h_ids, dtype=dt))
         grp_meta.create_dataset("h_dir", data=np.array(h_dirs, dtype=dt))
-        done = True
+    finally:
+        h5f.close()
+
+
+def create_datasets(h5f, profiles, scalars):
+    """Create the resizable datasets, using the first sample for shapes."""
+    profile_dsets = {}
+    scalar_dsets = {}
+    mishka_dsets = {}
+    castor_dsets = {}
+
+    for name, arr in profiles.items():
+        dset = h5f["profiles"].create_dataset(
+            name,
+            shape=(0,) + arr.shape,
+            maxshape=(None,) + arr.shape,
+            dtype=arr.dtype,
+            chunks=True,
+            compression="gzip",
+        )
+        dset.attrs["description"] = f"{name} profile"
+        profile_dsets[name] = dset
+
+    for name, val in scalars.items():
+        dset = h5f["scalars"].create_dataset(
+            name,
+            shape=(0,),
+            maxshape=(None,),
+            dtype=np.asarray(val).dtype,
+            chunks=True,
+            compression="gzip",
+        )
+        dset.attrs["description"] = name
+        scalar_dsets[name] = dset
+
+    # Variable length data types for growth rates
+    vlen_int = h5py.vlen_dtype(np.int32)
+    vlen_float = h5py.vlen_dtype(np.float32)
+    for group_name, dsets in (("growthrates_mishka", mishka_dsets),
+                              ("growthrates_castor", castor_dsets)):
+        for name, dtype in (("ntor", vlen_int),
+                            ("gamma2", vlen_float),
+                            ("iterations", vlen_int)):
+            dset = h5f[group_name].create_dataset(
+                name,
+                shape=(0,),
+                maxshape=(None,),
+                dtype=dtype,
+                chunks=True,
+                compression="gzip",
+            )
+            dset.attrs["description"] = name
+            dsets[name] = dset
+
+    return profile_dsets, scalar_dsets, mishka_dsets, castor_dsets
+
+
+def get_profiles_from_simhdf5_hdf5(
+        H_DIR, SAVE_PATH_FULL_PROFILES, KARHU_PSI_GRID, KARHU_THETA_GRID,
+        max_teped_kev=10.0, max_q_edge=10.0, chunk_size=2000):
+    """
+    Collect profiles, scalars, and growthrates from simulation hdf55
+    and store them in a structured HDF5 file.
+
+    Samples with pedestal temperature > max_teped_kev (keV) or
+    q at the boundary > max_q_edge are skipped.
+    """
+    h5f = None
+    h_ids = []
+    h_dirs = []
+    all_dsets = {}
+
+    try:
+        for i, h_dir1 in enumerate(H_DIR):
+            if i % 100 == 0:
+                print(datetime.now(), i)
+            if i % chunk_size == 0:
+                if h5f is not None:
+                    finalize_chunk(h5f, h_ids, h_dirs)
+                    h5f = None
+                h5f = create_chunk_file(
+                    SAVE_PATH_FULL_PROFILES, KARHU_PSI_GRID, KARHU_THETA_GRID)
+                h_ids = []
+                h_dirs = []
+                all_dsets = {}
+
+            sample = read_sample(
+                h_dir1, KARHU_PSI_GRID, KARHU_THETA_GRID,
+                max_teped_kev, max_q_edge)
+            if sample is None:
+                continue
+            profiles, scalars, growthrates_mishka, h_id = sample
+
+            n_rows = len(h_ids)
+            try:
+                # Datasets has to be created before writing to them
+                if not all_dsets:
+                    (profile_dsets, scalar_dsets, mishka_dsets,
+                     castor_dsets) = create_datasets(h5f, profiles, scalars)
+                    all_dsets = {
+                        "profiles": profile_dsets,
+                        "scalars": scalar_dsets,
+                        "mishka": mishka_dsets,
+                        "castor": castor_dsets,
+                    }
+
+                for group_key, values in (
+                        ("profiles", profiles),
+                        ("scalars", scalars),
+                        ("mishka", growthrates_mishka)):
+                    for name, val in values.items():
+                        dset = all_dsets[group_key][name]
+                        dset.resize(dset.shape[0] + 1, axis=0)
+                        dset[-1] = val
+
+                # Add growthrates to datasets
+                # for key, arr in growthrates_castor.items():
+                #    dset = castor_dsets[key]
+                #    dset.resize(dset.shape[0] + 1, axis=0)
+                #    dset[-1] = arr
+            except Exception as e:
+                # Roll back a partial write so all datasets stay aligned
+                print('Skipping ', h_dir1, ' due to write exception: ',
+                      repr(e))
+                for dsets in all_dsets.values():
+                    for dset in dsets.values():
+                        if dset.shape[0] > n_rows:
+                            dset.resize(n_rows, axis=0)
+                continue
+
+            h_ids.append(h_id)
+            h_dirs.append(str(h_dir1))
+    finally:
+        if h5f is not None:
+            finalize_chunk(h5f, h_ids, h_dirs)
 
     return
 
@@ -489,6 +503,10 @@ def main():
     parser = argparse.ArgumentParser(description="Collect data into npy array data sets.")
     parser.add_argument("--simulation_dirs", nargs='+', default=[])
     parser.add_argument("--db_dir", type=str, help="Path to directory where the final database is saved")
+    parser.add_argument("--max_teped_kev", type=float, default=10.0,
+                        help="Skip samples with pedestal Te above this (keV)")
+    parser.add_argument("--max_q_edge", type=float, default=10.0,
+                        help="Skip samples with q at the boundary above this")
     args = parser.parse_args()
 
     helena_simulation_base_dirs = args.simulation_dirs
@@ -550,7 +568,9 @@ def main():
                     helena_directories[i*size:(i+1)*size],
                     SAVE_PATH_FULL_PROFILES,
                     KARHU_PSI_GRID,
-                    KARHU_THETA_GRID)))
+                    KARHU_THETA_GRID,
+                    args.max_teped_kev,
+                    args.max_q_edge)))
         processes[-1].start()
 
     processes.append(
@@ -560,7 +580,9 @@ def main():
                 helena_directories[(number-1)*size:],
                 SAVE_PATH_FULL_PROFILES,
                 KARHU_PSI_GRID,
-                KARHU_THETA_GRID)))
+                KARHU_THETA_GRID,
+                args.max_teped_kev,
+                args.max_q_edge)))
     processes[-1].start()
     for p in processes:
         if p is None:
