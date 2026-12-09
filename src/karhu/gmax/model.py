@@ -237,6 +237,8 @@ class GMaxPredictor(nn.Module):
     def __init__(self, model_config: dict):
         super().__init__()
         c = model_config
+        # With use_psi=False, psi is not an input (n_profile_channels is 3)
+        self.use_psi = c.get("use_psi", True)
 
         # Stacked profiles (psi, p, qs, rbphi) share one tower
         self.profile_tower = ConvTower(
@@ -275,12 +277,11 @@ class GMaxPredictor(nn.Module):
                 # input_dp, input_FdF,
                 input_shape, eps, beta_n):
         # each profile: (B, 1, 64) -> (B, 4, 64)
-        profiles = torch.cat([
-            input_psi, input_p, input_qs, input_rbphi,
-            # input_dp, input_FdF,
-            ], dim=1)
+        profiles = [input_p, input_qs, input_rbphi]
+        if self.use_psi:
+            profiles = [input_psi] + profiles
+        profiles = torch.cat(profiles, dim=1)
         scalars = torch.stack([eps.reshape(-1), beta_n.reshape(-1)], dim=1)  # (B, 2)
-        # print(profiles.shape, scalars.shape, self.profile_tower(profiles).shape, self.shape_tower(input_shape).shape)
         x = torch.cat([
             self.profile_tower(profiles),
             self.shape_tower(input_shape),
@@ -305,7 +306,7 @@ class GMaxPredictor(nn.Module):
             eps, beta_n,
             labels
         ) = (
-            data["psi"].to(device),
+            data["psi"].to(device) if self.use_psi else None,
             data["p"].to(device),
             data["qs"].to(device),
             data["rbphi"].to(device),
