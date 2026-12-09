@@ -61,13 +61,12 @@ def main():
     args = parser.parse_args()
     logger.info(get_args_description(args))
 
-    n_params = len(EquilibriumPredictorParams.PROFILE_PARAMS)
+    n_params = len(EquilibriumPredictorParams.SCALAR_PARAMS)
     eq_model_config = {
         "model_type": "eq_params",
         "profile_size": args.profile_size,
         "shape_size": 128,
-        # profile parameters + b_mag, r_mag, Ip, beta_n, zeff, eps
-        "scalar_inputs": n_params + 6,
+        "scalar_inputs": n_params,
         "conv_kernel_sizes": (7, 5, 3),
         "shape_out_channels": 32,
         "pool_kernel_size": 2,
@@ -83,9 +82,6 @@ def main():
     model = EquilibriumPredictorParams(eq_model_config).to(DEVICE)
 
     karhu_model, karhu_model_config = load_model(args.karhu_path)
-    if karhu_model_config.get("use_psi", True):
-        raise ValueError(
-            "The gmax model must be trained without psi (--no_psi).")
     if karhu_model_config["profile_size"] != args.profile_size:
         raise ValueError("profile_size does not match the gmax model.")
     karhu_model.to(DEVICE).eval()
@@ -103,16 +99,11 @@ def main():
         "rbphi": "profiles/rbphi",
         "shape": "profiles/boundary_polar",
         "gamma": "scalars/max_gr_mishka",
-        "beta_n": "scalars/betan",
-        "r_mag": "scalars/rmag",
-        "b_mag": "scalars/bmag",
-        "ip": "scalars/ip",
-        "zeff": "scalars/zeff",
-        "eps": "scalars/eps",
     }
-    for name in EquilibriumPredictorParams.PROFILE_PARAMS:
+    for name in EquilibriumPredictorParams.SCALAR_PARAMS:
         dataset_mappings[name] = f"scalars/{name}"
 
+    logger.debug(dataset_mappings)
     dataset, data_config = setup_dataset(
         dir_paths=args.db_dirs,
         dataset_mappings=dataset_mappings,

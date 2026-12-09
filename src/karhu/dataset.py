@@ -232,6 +232,7 @@ def setup_dataset(
     """
     logger.debug(f"Number of datasets: {len(dir_paths)}")
     data = {key: [] for key in dataset_mappings}
+    logger.debug(f"Keys in data mapping:{dataset_mappings.keys()}")
 
     for dir_path in dir_paths:
         h5_paths = sorted(
@@ -245,7 +246,8 @@ def setup_dataset(
             try:
                 with h5py.File(h5_path, "r") as f:
                     for key, dataset_path in dataset_mappings.items():
-                        data[key].append(f[dataset_path][:])
+                        if dataset_path in f:
+                            data[key].append(f[dataset_path][:])
                     # Special case.
                     # Needs to be the same throughout the datasets.
                     karhu_psin_axis = None,  # f["karhu/psin_axis"][:]

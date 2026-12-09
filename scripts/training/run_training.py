@@ -59,7 +59,6 @@ def main():
     parser.add_argument("--batch_size", type=int, default=256, help="Size of batch (training and validation sets).",)
     parser.add_argument("--castor", action="store_true", help="Use CASTOR growth rate.")
     parser.add_argument("--c_logp1", type=float, default=None, help="Constant logp1_transformation_c")
-    parser.add_argument("--no_psi", action="store_true", help="Do not use psi as an input (for datasets without profiles/psi).")
     parser.add_argument("--profile_size", type=int, default=64, help="Number of points in the profiles.")
     parser.add_argument("--extra_test_dataset", type=str, required=False, default=None, help="Path to the test dataset directory",)
 
@@ -78,8 +77,7 @@ def main():
     #     "fc_dropout": 0.2,
     # }
     model_config = {
-        "n_profile_channels": 3 if args.no_psi else 4,
-        "use_psi": not args.no_psi,
+        "n_profile_channels": 3,
         "profile_size": args.profile_size,
         "shape_size": 128,
         "scalar_inputs": 2,
@@ -104,11 +102,11 @@ def main():
 
     # Load dataset(s)
     dataset_mappings = {
-        "psi": "profiles/psi",
+        # "psi": "profiles/psi",
         "qs": "profiles/qs",
         "p": "profiles/p0",
-        "dp": "profiles/dp0",
-        "FdF": "profiles/FdF",
+        # "dp": "profiles/dp0",
+        # "FdF": "profiles/FdF",
         "rbphi": "profiles/rbphi",
         "shape": "profiles/boundary_polar",
         "gamma": "scalars/max_gr_mishka",
@@ -118,9 +116,6 @@ def main():
         # "eps": "scalars/radius"
         "eps": "scalars/eps"
     }
-    if args.no_psi:
-        for key in ("psi", "dp", "FdF"):
-            dataset_mappings.pop(key, None)
     dataset, data_config = setup_dataset(
         dir_paths=args.db_dirs,
         dataset_mappings=dataset_mappings,

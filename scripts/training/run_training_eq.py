@@ -139,7 +139,6 @@ def main():
         "rbphi": "profiles/rbphi",
         "shape": "profiles/boundary_polar",
         "gamma": "scalars/max_gr_mishka",
-        "beta_n": "scalars/betan",
         "ne": "profiles/ne",
         "Te": "profiles/Te",
         "Ti": "profiles/Ti",

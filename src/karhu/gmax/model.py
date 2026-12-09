@@ -639,7 +639,7 @@ class EquilibriumPredictorParams(nn.Module):
         "te_pedestal_pos", "te_pedestal_height",
         "ne_sep", "ne_pedestal_mid", "ne_pedestal_width",
         "ne_pedestal_pos", "ne_pedestal_height",
-        "b_mag", "r_mag", "ip", "beta_n", "zeff", "eps")
+        "bmag", "rmag", "ip", "betan", "zeff", "eps")
 
     def __init__(self, model_config: dict):
         super().__init__()

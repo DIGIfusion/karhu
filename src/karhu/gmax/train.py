@@ -497,7 +497,7 @@ def _gmax_from_eq_outputs(
     gmax model that does not use psi. eps and beta_n are taken from
     scalar_params (columns named by scalar_names)."""
     i_eps = scalar_names.index("eps")
-    i_beta = scalar_names.index("beta_n")
+    i_beta = scalar_names.index("betan")
     eps = scalar_params[:, i_eps:i_eps + 1]
     beta_n = scalar_params[:, i_beta:i_beta + 1]
     n = outputs.shape[-1]
