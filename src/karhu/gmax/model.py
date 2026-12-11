@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import logging
 import torch
@@ -817,3 +818,111 @@ def load_model_eq_params(
     )
     model.eval()
     return model, model_config
+
+
+def _find_member_dirs(root: str) -> list[str]:
+    """Member dirs (containing model.pt) under root, up to two levels deep,
+    sorted by the trailing ensemble index."""
+    if os.path.isfile(os.path.join(root, "model.pt")):
+        return [root]
+    found = []
+    for d in os.listdir(root):
+        p = os.path.join(root, d)
+        if not os.path.isdir(p):
+            continue
+        if os.path.isfile(os.path.join(p, "model.pt")):
+            found.append(p)
+        else:
+            found += [
+                os.path.join(p, s) for s in os.listdir(p)
+                if os.path.isfile(os.path.join(p, s, "model.pt"))]
+
+    def idx(path):
+        m = re.findall(r"ens(?:emble_)?(\d+)", path)
+        return int(m[-1]) if m else 0
+
+    return sorted(found, key=idx)
+
+
+def _get_gmax_name(member_dir: str, root: str) -> str | None:
+    """Read 'Using gmax member: <name>' from the eq member's training.log
+    (member dir, then its parent, then the root)."""
+    for d in (member_dir, os.path.dirname(member_dir), root):
+        log = os.path.join(d, "training.log")
+        if os.path.isfile(log):
+            with open(log, encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    m = re.search(r"Using gmax member:\s*(\S+)", line)
+                    if m:
+                        return m.group(1)
+    return None
+
+
+def _load_members(dirs, root, model_cls):
+    models, config = [], None
+    for d in dirs:
+        for cand in (d, root):
+            f = os.path.join(cand, "model_config.json")
+            if os.path.isfile(f):
+                with open(f, encoding="utf-8") as fh:
+                    config = json.load(fh)
+                break
+        else:
+            raise ValueError(f"No model_config.json for {d}")
+        m = model_cls(config)
+        m.load_state_dict(
+            torch.load(os.path.join(d, "model.pt"), weights_only=True))
+        m.eval()
+        models.append(m)
+    return models, config
+
+
+def load_ensemble_model_eq_params(
+    gmax_root: str,
+    eq_root: str,
+) -> tuple[list[torch.nn.Module], list[torch.nn.Module], dict, dict]:
+    """Load a GMaxPredictor ensemble and an EquilibriumPredictorParams
+    ensemble as matched pairs.
+
+    Each eq member is paired with the gmax member named in the line
+    "Using gmax member: <name>" of its training.log. If no such line exists,
+    members are paired by ensemble index (requires equal member counts).
+
+    Roots can contain either ensemble_*/model.pt members with a shared
+    model_config.json, or per-member folders model_*_ensX/model.pt.
+
+    Returns (gmax_models, eq_models, gmax_config, eq_config); element i of
+    both lists form a pair. Gmax parameters are frozen.
+    """
+    eq_dirs = _find_member_dirs(eq_root)
+    gmax_all = _find_member_dirs(gmax_root)
+    if not eq_dirs or not gmax_all:
+        raise ValueError("No model.pt members found in gmax_root or eq_root")
+    gmax_by_name = {os.path.basename(d): d for d in gmax_all}
+
+    gmax_dirs = []
+    for i, d in enumerate(eq_dirs):
+        name = _get_gmax_name(d, eq_root)
+        if name is None:
+            if len(gmax_all) != len(eq_dirs):
+                raise ValueError(
+                    f"No 'Using gmax member' line for {d} and member "
+                    "counts differ")
+            logger.warning(
+                "No 'Using gmax member' line for %s; pairing by index", d)
+            name = os.path.basename(gmax_all[i])
+        if name not in gmax_by_name:
+            raise ValueError(
+                f"gmax member '{name}' (used by {d}) not in {gmax_root}")
+        gmax_dirs.append(gmax_by_name[name])
+    if len(set(gmax_dirs)) != len(gmax_dirs):
+        logger.warning("Some gmax members are used by more than one eq model")
+
+    eq_models, eq_config = _load_members(
+        eq_dirs, eq_root, EquilibriumPredictorParams)
+    gmax_models, gmax_config = _load_members(
+        gmax_dirs, gmax_root, GMaxPredictor)
+    for m in gmax_models:
+        for p in m.parameters():
+            p.requires_grad_(False)
+    return gmax_models, eq_models, gmax_config, eq_config
