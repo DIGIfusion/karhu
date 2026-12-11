@@ -13,6 +13,27 @@ Use:
 python scripts/test_ensemble_eq_params.py \
     --gmax_root models/<gmax_ensemble> --eq_root models/<eq_ensemble> \
     --db_dirs <dir> --output_dir models/<out> [--seed 42]
+
+
+python scripts/test_ensemble_eq_params.py \
+    --eq_root /scratch/project_2009007/ambrunc/dev_karhu/karhu/models/_models_ens10_EQ_ALL \
+    --output_dir /scratch/project_2009007/ambrunc/dev_karhu/karhu/models/_models_ens10_EQ_ALL \
+    --gmax_root /scratch/project_2009007/ambrunc/dev_karhu/karhu/models/_models_ens10_ALL  \
+    --db_dirs /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi128_theta128_scalars_2/db_aug \
+            /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi128_theta128_scalars_2/db_diiid \
+            /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi128_theta128_scalars_2/db_jt60sa \
+            /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi128_theta128_scalars_2/db_jet \
+            /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi128_theta128_scalars_2/db_mastu \
+            /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi128_theta128_scalars_2/db_tcv \
+            /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi128_theta128_scalars_2/db_west
+
+
+python scripts/test_ensemble_eq_params.py \
+    --eq_root /scratch/project_2009007/ambrunc/dev_karhu/karhu/models/_models_ens10_EQ_JET \
+    --output_dir /scratch/project_2009007/ambrunc/dev_karhu/karhu/models/_models_ens10_EQ_JET \
+    --gmax_root /scratch/project_2009007/ambrunc/dev_karhu/karhu/models/_models_ens10_JET  \
+    --db_dirs /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi128_theta128_scalars_2/db_jet
+
 """
 
 import os
