@@ -1,13 +1,14 @@
 """
 Evaluate a combined ensemble: GMaxPredictor ensemble + EquilibriumPredictorParams
 ensemble. Eq member i is paired with gmax member i (the gmax member it was
-trained through); the predicted gamma_max of each pair on the shared test set
-is combined into an ensemble mean and std.
+trained through) is found from the "Using gmax member: <name>" line in the
+eq member's training.log. The predicted gamma_max of each pair on the shared
+test set is combined into an ensemble mean and std.
 
 Each root may be either one folder with ensemble_*/model.pt members and a
 model_config.json (run_training_*ensemble.py), or a folder of per-member
 folders model_*_ensX/model.pt (parallel scripts, config in each member).
-Members are paired in order of their ensemble index.
+Each eq member is paired with the gmax member named in its training.log.
 
 Use:
 python scripts/test_ensemble_eq_params.py \
@@ -76,9 +77,27 @@ def find_members(root):
     return sorted(found, key=idx)
 
 
+def get_gmax_name(member_dir, root):
+    """Read the gmax member name from 'Using gmax member: <name>' in the
+    eq member's training.log (member dir first, then its parent/root)."""
+    for d in (member_dir, os.path.dirname(member_dir), root):
+        log = os.path.join(d, "training.log")
+        if os.path.isfile(log):
+            with open(log, encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    m = re.search(r"Using gmax member:\s*(\S+)", line)
+                    if m:
+                        return m.group(1)
+    return None
+
+
 def load_ensemble(root, model_cls):
     """Load all members; config from the root or else the first member."""
     dirs = find_members(root)
+    return load_members(dirs, root, model_cls)
+
+
+def load_members(dirs, root, model_cls):
     if not dirs:
         raise ValueError(f"No model.pt found under {root}")
     models, config = [], None
@@ -113,13 +132,30 @@ def main():
     logger = logging.getLogger(__name__)
     logger.info("Starting combined ensemble evaluation, device: %s", DEVICE)
 
-    gmax_models, _ = load_ensemble(args.gmax_root, GMaxPredictor)
-    eq_models, eq_config = load_ensemble(
-        args.eq_root, EquilibriumPredictorParams)
-    if len(gmax_models) != len(eq_models):
-        raise ValueError(
-            f"Member count differs: gmax {len(gmax_models)}, "
-            f"eq {len(eq_models)}")
+    eq_dirs = find_members(args.eq_root)
+    eq_models, eq_config = load_members(
+        eq_dirs, args.eq_root, EquilibriumPredictorParams)
+
+    # Pair each eq model with the gmax member it was trained through
+    gmax_all = find_members(args.gmax_root)
+    gmax_by_name = {os.path.basename(d): d for d in gmax_all}
+    gmax_dirs = []
+    for i, d in enumerate(eq_dirs):
+        name = get_gmax_name(d, args.eq_root)
+        if name is None:
+            if len(gmax_all) != len(eq_dirs):
+                raise ValueError(
+                    f"No 'Using gmax member' line for {d} and member counts differ")
+            logger.warning("No 'Using gmax member' line for %s; pairing by index", d)
+            name = os.path.basename(gmax_all[i])
+        if name not in gmax_by_name:
+            raise ValueError(
+                f"gmax member '{name}' (used by {d}) not in {args.gmax_root}")
+        gmax_dirs.append(gmax_by_name[name])
+        logger.info("%s <- gmax %s", os.path.basename(d), name)
+    if len(set(gmax_dirs)) != len(gmax_dirs):
+        logger.warning("Some gmax members are used by more than one eq model")
+    gmax_models, _ = load_members(gmax_dirs, args.gmax_root, GMaxPredictor)
     for m in gmax_models:
         for p in m.parameters():
             p.requires_grad_(False)
