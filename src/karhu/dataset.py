@@ -226,15 +226,20 @@ def split_dataset(
 
 def setup_dataset(
         dir_paths: list, dataset_mappings: dict,
-        log_transformation_c: float = None, scaling_params: dict = None):
+        log_transformation_c: float = None, scaling_params: dict = None,
+        max_samples_per_dir: int = None, subsample_seed: int = 0):
     """Creates a KarhuDataset with the files from the given path.
     Detects and removes samples containing NaNs before scaling.
+    If max_samples_per_dir is given, a random subset of at most that many
+    samples is drawn from each directory (all samples if fewer).
     """
     logger.debug(f"Number of datasets: {len(dir_paths)}")
     data = {key: [] for key in dataset_mappings}
     logger.debug(f"Keys in data mapping:{dataset_mappings.keys()}")
+    rng = np.random.default_rng(subsample_seed)
 
     for dir_path in dir_paths:
+        dir_start = {key: len(arrays) for key, arrays in data.items()}
         h5_paths = sorted(
             os.path.join(dir_path, filename)
             for filename in os.listdir(dir_path)
@@ -255,6 +260,26 @@ def setup_dataset(
 
             except (OSError, KeyError, ValueError) as e:
                 logger.warning("Skipping %s: %s", h5_path, e)
+
+        if max_samples_per_dir is not None:
+            dir_arrays = {
+                key: np.concatenate(data[key][dir_start[key]:], axis=0)
+                for key in data if len(data[key]) > dir_start[key]
+            }
+            if dir_arrays:
+                n_dir = len(next(iter(dir_arrays.values())))
+                if n_dir > max_samples_per_dir:
+                    idx = np.sort(rng.choice(
+                        n_dir, size=max_samples_per_dir, replace=False))
+                    dir_arrays = {k: v[idx] for k, v in dir_arrays.items()}
+                logger.info(
+                    "Using %d/%d samples from %s",
+                    len(next(iter(dir_arrays.values()))), n_dir, dir_path)
+                for key in data:
+                    del data[key][dir_start[key]:]
+                for key, arr in dir_arrays.items():
+                    data[key].append(arr)
+
     # Concatenate along the sample dimension
     data = {
         key: np.concatenate(arrays, axis=0)
