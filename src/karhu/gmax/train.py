@@ -1,4 +1,4 @@
-"""
+﻿"""
  python -u scripts/training/run_training_eq.py -e 10 -m test-eq --db_dirs /scratch/project_2009007/ambrunc/dev_karhu
 /karhu-training/db_psi075_1d2/db_aug/ /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi075_1d2/db_diiid/ /scratch/project_2009007/ambru
 nc/dev_karhu/karhu-training/db_psi075_1d2/db_jet/ /scratch/project_2009007/ambrunc/dev_karhu/karhu-training/db_psi075_1d2/db_jt60sa/ /scratch/project_
@@ -142,44 +142,45 @@ def train_model(
 
 def test_model(model, test_loader, dataset, device: str = "cpu",):
     """ Get model prediction given a dataloader. """
-    for data in test_loader:
-        (
-            # input_psi,
-            input_p, input_qs, input_rbphi,
-            # input_dp, input_FdF,
-            input_shape,
-            eps, beta_n, labels) = (
-            model.get_input_from_batch_data(data, device)
-        )
-        y_pred = model(
-            # input_psi,
-            input_p, input_qs, input_rbphi,
-            # input_dp, input_FdF,
-            input_shape,
-            eps,
-            beta_n)
+    model.eval()
+    y_tests, y_preds = [], []
+    with torch.no_grad():
+        for data in test_loader:
+            (
+                # input_psi,
+                input_p, input_qs, input_rbphi,
+                # input_dp, input_FdF,
+                input_shape,
+                eps, beta_n, labels) = (
+                model.get_input_from_batch_data(data, device)
+            )
+            y_pred = model(
+                # input_psi,
+                input_p, input_qs, input_rbphi,
+                # input_dp, input_FdF,
+                input_shape,
+                eps,
+                beta_n)
+            y_tests.append(labels.cpu().numpy())
+            y_preds.append(y_pred.cpu().numpy())
 
-        y_test = labels
+    y_test = np.maximum(0.0, np.concatenate(y_tests, axis=0))
+    y_pred = np.maximum(0.0, np.concatenate(y_preds, axis=0))
 
-        y_test = y_test.detach().numpy()
-        y_pred = y_pred.detach().numpy()
-        y_test = np.maximum(0.0, y_test)
-        y_pred = np.maximum(0.0, y_pred)
+    y_pred = dataset.descale_minmax(
+        y_pred,
+        dataset.scaling_params["gamma"][0],
+        dataset.scaling_params["gamma"][1],
+    )
+    y_test = dataset.descale_minmax(
+        y_test,
+        dataset.scaling_params["gamma"][0],
+        dataset.scaling_params["gamma"][1],
+    )
 
-        y_pred = dataset.descale_minmax(
-            y_pred,
-            dataset.scaling_params["gamma"][0],
-            dataset.scaling_params["gamma"][1],
-        )
-        y_test = dataset.descale_minmax(
-            y_test,
-            dataset.scaling_params["gamma"][0],
-            dataset.scaling_params["gamma"][1],
-        )
-
-        if dataset.transformed:
-            y_pred = dataset._detransform(y_pred, c=dataset.c)
-            y_test = dataset._detransform(y_test, c=dataset.c)
+    if dataset.transformed:
+        y_pred = dataset._detransform(y_pred, c=dataset.c)
+        y_test = dataset._detransform(y_test, c=dataset.c)
 
     return y_test, y_pred
 
@@ -408,68 +409,54 @@ def train_model_eq(
 def test_model_eq(
         model, karhu_model, test_loader, dataset, device: str = "cpu"):
 
-    for data in test_loader:
-        (
-            # input_psi,
-            input_ne, input_Te, input_Ti, input_shape,
-            b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma2) = (
-            model.get_input_from_batch_data(data, device)
-        )
-
-        y_pred = model(
-            # input_psi,
-            input_ne, input_Te, input_Ti, input_shape,
-            b_mag, r_mag, Ip, beta_n, zeff, eps)
-
-        karhu_inputs = [
-            # input_psi,
-            y_pred[:, 0].reshape((-1, 1, 64)),
-            y_pred[:, 1].reshape((-1, 1, 64)),
-            y_pred[:, 2].reshape((-1, 1, 64)),
-            input_shape,
-            eps,
-            beta_n
-        ]
-        # gamma_pred, gamma_pred_std = get_ensemble_prediction(
-        #     models=karhu_models, model_inputs=karhu_inputs)
-        gamma_pred = karhu_model(*karhu_inputs)
-        y_test = labels
-
-        y_test = y_test.detach().numpy()
-        y_pred = y_pred.detach().numpy()
-        gamma2 = gamma2.detach().numpy()
-        gamma_pred = gamma_pred.detach().numpy()
-
-        y_pred[:, 0] = dataset.descale_minmax(
-            y_pred[:, 0],
-            dataset.scaling_params["p"][0],
-            dataset.scaling_params["p"][1],
-            )
-        y_pred[:, 1] = dataset.descale_minmax(
-            y_pred[:, 1],
-            dataset.scaling_params["qs"][0],
-            dataset.scaling_params["qs"][1],
-            )
-        y_pred[:, 2] = dataset.descale_minmax(
-            y_pred[:, 2],
-            dataset.scaling_params["rbphi"][0],
-            dataset.scaling_params["rbphi"][1],
+    model.eval()
+    y_tests, y_preds, gamma2s, gamma_preds = [], [], [], []
+    with torch.no_grad():
+        for data in test_loader:
+            (
+                # input_psi,
+                input_ne, input_Te, input_Ti, input_shape,
+                b_mag, r_mag, Ip, beta_n, zeff, eps, labels, gamma2) = (
+                model.get_input_from_batch_data(data, device)
             )
 
-        gamma2 = dataset.descale_minmax(
-            gamma2,
-            dataset.scaling_params["gamma"][0],
-            dataset.scaling_params["gamma"][1],
-            )
-        gamma_pred = dataset.descale_minmax(
-            gamma_pred,
-            dataset.scaling_params["gamma"][0],
-            dataset.scaling_params["gamma"][1],
-            )
+            y_pred = model(
+                # input_psi,
+                input_ne, input_Te, input_Ti, input_shape,
+                b_mag, r_mag, Ip, beta_n, zeff, eps)
 
-        if dataset.transformed:
-            gamma2 = dataset._detransform(gamma2, c=dataset.c)
-            gamma_pred = dataset._detransform(gamma_pred, c=dataset.c)
+            karhu_inputs = [
+                # input_psi,
+                y_pred[:, 0].reshape((-1, 1, 64)),
+                y_pred[:, 1].reshape((-1, 1, 64)),
+                y_pred[:, 2].reshape((-1, 1, 64)),
+                input_shape,
+                eps,
+                beta_n
+            ]
+            gamma_pred = karhu_model(*karhu_inputs)
+
+            y_tests.append(labels.cpu().numpy())
+            y_preds.append(y_pred.cpu().numpy())
+            gamma2s.append(gamma2.cpu().numpy())
+            gamma_preds.append(gamma_pred.cpu().numpy())
+
+    y_test = np.concatenate(y_tests, axis=0)
+    y_pred = np.concatenate(y_preds, axis=0)
+    gamma2 = np.concatenate(gamma2s, axis=0)
+    gamma_pred = np.concatenate(gamma_preds, axis=0)
+
+    for i, name in enumerate(("p", "qs", "rbphi")):
+        lo, hi = dataset.scaling_params[name]
+        y_pred[:, i] = dataset.descale_minmax(y_pred[:, i], lo, hi)
+
+    lo, hi = dataset.scaling_params["gamma"]
+    gamma2 = dataset.descale_minmax(gamma2, lo, hi)
+    gamma_pred = dataset.descale_minmax(gamma_pred, lo, hi)
+
+    if dataset.transformed:
+        gamma2 = dataset._detransform(gamma2, c=dataset.c)
+        gamma_pred = dataset._detransform(gamma_pred, c=dataset.c)
 
     return (y_test, y_pred, gamma2, gamma_pred)
 
@@ -595,6 +582,7 @@ def test_model_eq_params(
     """Returns (y_test, y_pred, gamma_test, gamma_pred). The profiles
     y_pred are descaled; gamma is descaled and detransformed."""
     model.eval()
+    y_tests, y_preds, gamma_tests, gamma_preds = [], [], [], []
     with torch.no_grad():
         for data in test_loader:
             input_shape, scalar_params, labels, gamma = (
@@ -603,11 +591,15 @@ def test_model_eq_params(
             gamma_pred = _gmax_from_eq_outputs(
                 karhu_model, y_pred, input_shape, scalar_params,
                 model.SCALAR_PARAMS)
+            y_tests.append(labels.cpu().numpy())
+            y_preds.append(y_pred.cpu().numpy())
+            gamma_tests.append(gamma.cpu().numpy())
+            gamma_preds.append(gamma_pred.cpu().numpy())
 
-    y_test = labels.cpu().numpy()
-    y_pred = y_pred.cpu().numpy()
-    gamma_test = gamma.cpu().numpy()
-    gamma_pred = gamma_pred.cpu().numpy()
+    y_test = np.concatenate(y_tests, axis=0)
+    y_pred = np.concatenate(y_preds, axis=0)
+    gamma_test = np.concatenate(gamma_tests, axis=0)
+    gamma_pred = np.concatenate(gamma_preds, axis=0)
 
     for i, name in enumerate(("p", "qs", "rbphi")):
         lo, hi = dataset.scaling_params[name]
