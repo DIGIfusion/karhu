@@ -926,3 +926,68 @@ def load_ensemble_model_eq_params(
         for p in m.parameters():
             p.requires_grad_(False)
     return gmax_models, eq_models, gmax_config, eq_config
+
+
+def gmax_from_eq_outputs(
+        gmax_model, outputs, input_shape, scalar_params, scalar_names):
+    """Feed the (p, qs, rbphi) predicted by an equilibrium model to a
+    gmax model that does not use psi. eps and beta_n are taken from
+    scalar_params (columns named by scalar_names)."""
+    i_eps = scalar_names.index("eps")
+    i_beta = scalar_names.index("betan")
+    eps = scalar_params[:, i_eps:i_eps + 1]
+    beta_n = scalar_params[:, i_beta:i_beta + 1]
+    n = outputs.shape[-1]
+    return gmax_model(
+        outputs[:, 0].reshape((-1, 1, n)),
+        outputs[:, 1].reshape((-1, 1, n)),
+        outputs[:, 2].reshape((-1, 1, n)),
+        input_shape, eps, beta_n)
+
+
+def predict_ensemble_eq_params(
+        shape, scalars, gmax_models, eq_models, eq_config):
+    """Predict the growth rate (original units) for a batch of equilibria
+    with matched gmax/eq ensembles from load_ensemble_model_eq_params.
+
+    Args:
+        shape: boundary rho(theta), unscaled, array-like (B, N) or (B, 1, N).
+        scalars: dict of unscaled scalar inputs, each array-like (B,) or
+            (B, 1), keyed by eq_models[0].SCALAR_PARAMS names.
+        gmax_models, eq_models: matched lists from the loader.
+        eq_config: eq model config (holds scaling_params and, if used,
+            log_transformation_c).
+
+    Returns:
+        (mean, std, members): ensemble mean and std over members, shape
+        (B,), and the per-member predictions, shape (n_members, B).
+    """
+    sp = eq_config["scaling_params"]
+    names = eq_models[0].SCALAR_PARAMS
+    c = eq_config.get("log_transformation_c")
+
+    def scale(x, key):
+        x = torch.as_tensor(np.asarray(x), dtype=torch.float32)
+        lo, hi = sp[key]
+        return x if lo == hi else (x - lo) / (hi - lo)
+
+    shape = scale(shape, "shape")
+    if shape.dim() == 2:
+        shape = shape.unsqueeze(1)
+    scalar_params = torch.stack(
+        [scale(scalars[k], k).reshape(-1) for k in names], dim=1)
+
+    preds = []
+    with torch.no_grad():
+        for gmax_model, eq_model in zip(gmax_models, eq_models):
+            outputs = eq_model(shape, scalar_params)
+            gamma = gmax_from_eq_outputs(
+                gmax_model, outputs, shape, scalar_params, names)
+            gamma = gamma.reshape(-1).cpu().numpy()
+            lo, hi = sp["gamma"]
+            gamma = gamma * (hi - lo) + lo
+            if c is not None:
+                gamma = c * np.expm1(gamma)
+            preds.append(np.maximum(gamma, 0.0))
+    preds = np.stack(preds, axis=0)
+    return preds.mean(axis=0), preds.std(axis=0), preds
